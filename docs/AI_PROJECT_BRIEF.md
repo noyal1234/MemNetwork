@@ -122,7 +122,7 @@ MemNetwork/
 
 ## 4. MCP tool contract (V1 / current)
 
-**Package version:** `0.9.2`
+**Package version:** `0.9.3`
 
 | Tool | Purpose |
 |------|---------|
@@ -370,6 +370,7 @@ All distill modes share Cursor chrome cleaning (`clean_cursor_text` / `is_distil
 | **0.9.0** | Done | Learning-loop close: MCP `feedback` + `checkpoint` (migration `012_tool_feedback`); session-scoped procedure promotion with ordered tool-chain payloads + `brainkm procedures list\|archive`; WriteQueue resurrects dead/cross-loop workers so CLI `run_blocking` no longer hangs after async MCP; Claude PreToolUse matcher includes Bash (template↔builder parity); TUI shared-brain dashboard snapshots refreshed; docs/README MCP contract synced to **8** tools |
 | **0.9.1** | Done | Offline rules by default, sanitized provider input, concurrent startup fixes, incremental capture, historical duplicate repair and improved routing recall. See [Phase 1 results](benchmarks/phase-1-baseline.md). |
 | **0.9.2** | Done | Shared memory writer, retry-safe observation promotion, staged capture, SQLite repositories, modular retrieval, separate benchmark package, host adapters and read-only diagnostics |
+| **0.9.3** | Done | Batched lexical reads, reuse of full-text results, improved multi-topic and identifier ranking, successor lookup and benchmark miss reporting |
 | **Hebbian learning** | Done | Episode-gated co-activation (one saturating bump per capped `persist_neuron_hits` episode; ambient snapshots never open pairwise); `BEGIN IMMEDIATE` CAS consume; compound idle decay via `decayed_at` checkpoint (migration `010_learning_hebbian` + legacy weight clamp); ignore-eligible inject only from targeted hits with atomic per-session dedupe; sample-gated promote/archive + ignore half-life; SessionEnd drops unconsumed episodes |
 | **Outbound trust** | Done | Shared outbound injection/noise gate on recall + pack procedures + traverse linked memories **and ambiguity candidate labels**; BM25-gated procedures + retrieval-strength pack confidence; git subject/diff sanitize + pathspec/symlink containment (`shell=False`); ambiguous `traverse` abstain + candidates; MCP `remember` enums (legacy non-enum rows still readable); joint 50/50 structured budget after pack_text; traverse `session_id` + unresolved/ambiguous telemetry; outbound_gate_7d + traverse_abstain_7d on `brain_stats`. **Residual:** store≠inject threat model reuse; procedure BM25 floor uncalibrated; obfuscation/encoding bypasses; author/email not in pack (only ISO date); no multi-tenant isolation claim; MCP latency of extra FTS+sanitize not budgeted. **Chocolate-cake:** unrelated popular procedure injected into off-topic pack with medium confidence from density — fixed by BM25 gate + BM25 confidence. |
 | **CMA scorecard** | Done | Headline **recall@budget** (gold-in-pack ≤1500): CMA **0.810** @ ~175 tok ([2026-07-31-cma](benchmarks/2026-07-31-cma.md), brainkm **0.9.0**); LME-S full-500 **0.892** @ 373 tok; CMA micro **100%** is a regression gate; LME dual-grain fts-blob R@5 **0.934**; `run_cma.sh` + dated `docs/benchmarks/` artifacts |

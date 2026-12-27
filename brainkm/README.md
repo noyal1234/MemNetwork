@@ -8,7 +8,7 @@ Local project brain for **agentic coding IDEs** — MCP server backed by SQLite 
 (`endtask_v1`) plus Codex memory Core (`endtask_memory_v1` / protocol `1.2`) —
 see [docs/BENCHMARKS.md](../docs/BENCHMARKS.md).
 
-**Version:** `0.9.2`
+**Version:** `0.9.3`
 
 **License:** Apache-2.0 (see repo root [LICENSE](../LICENSE) and [NOTICE](../NOTICE)). Copyright © 2026 Noyal Bastin Benny.
 
