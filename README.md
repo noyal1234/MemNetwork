@@ -13,7 +13,7 @@ Survive chat compaction — share memory across Cursor, Antigravity, Claude Code
      cells / single-line markdown still stack. Separate cells force a row. -->
 <table align="center">
   <tr>
-    <td><a href="brainkm/pyproject.toml"><img src="https://img.shields.io/badge/version-0.9.1-3d9a8b?style=flat-square" alt="Version" /></a></td>
+    <td><a href="brainkm/pyproject.toml"><img src="https://img.shields.io/badge/version-0.9.2-3d9a8b?style=flat-square" alt="Version" /></a></td>
     <td><a href="brainkm/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" /></a></td>
     <td><a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-red?style=flat-square" alt="License" /></a></td>
     <td><a href="docs/FEATURES.md"><img src="https://img.shields.io/badge/MCP-8%20tools-1a2332?style=flat-square" alt="MCP" /></a></td>
@@ -143,7 +143,7 @@ Open **your-app** in the IDE (not only the MemNetwork clone), reload MCP / resta
 
 ```bash
 brainkm viz --project-dir /path/to/your-app
-brainkm version   # expect 0.9.1
+brainkm version   # expect 0.9.2
 ```
 
 Full setup → [docs/INSTALL.md](docs/INSTALL.md) · per host → [Cursor](docs/install/cursor.md) · [Antigravity](docs/install/antigravity.md) · [Claude](docs/install/claude-code.md) · [Codex](docs/install/codex.md)
@@ -275,8 +275,9 @@ Strict path: **MCP tool → service → adapter → SQLite** (DB-touching handle
 
 ## Status
 
-**brainkm 0.9.1** — eight MCP tools (incl. `feedback` + `checkpoint`), session-scoped procedure learning, WriteQueue CLI resilience, content-class token compression, macOS CLI auto-heal, first-class Cursor / Claude / Antigravity / Codex hosts, per-host install guides, git commit↔session joins, shared HTTP hardening, included `brainkm viz`.
+**brainkm 0.9.2** — eight MCP tools (incl. `feedback` + `checkpoint`), session-scoped procedure learning, WriteQueue CLI resilience, content-class token compression, macOS CLI auto-heal, first-class Cursor / Claude / Antigravity / Codex hosts, per-host install guides, git commit↔session joins, shared HTTP hardening, included `brainkm viz`.
 
+- [x] Shared memory writer, retry-safe observation promotion and read-only `brainkm diagnostics`
 - [x] Local SQLite brain + **8** MCP tools
 - [x] Explicit MCP `feedback` + host `checkpoint` (Antigravity / generic)
 - [x] Content-class compression pipeline + optional `[compression]` LLMLingua

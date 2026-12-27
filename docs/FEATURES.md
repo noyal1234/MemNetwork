@@ -10,6 +10,8 @@ It complements the host — it does **not** replace codebase search / Grep, host
 
 ---
 
+**New in 0.9.2** — Memory sources share a transactional writer. Failed observation promotions can be retried without creating duplicates. Run `brainkm diagnostics` for a read-only JSON report on storage, migrations, embedding coverage and configuration.
+
 **New in 0.9.1** — Capture filters transcript messages before distillation and uses offline rules by default. Use `brainkm deduplicate` to preview historical duplicates and `--apply` to back up the project brain and repair them.
 
 ## Why it matters for vibe coding
