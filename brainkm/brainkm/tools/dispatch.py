@@ -58,8 +58,8 @@ from brainkm.services.mcp_results import (
     ranked_to_neuron,
     trim_neurons_to_budget,
 )
-from brainkm.services.memory import forget_neuron, remember_neuron, supersede_neuron, token_count
-from brainkm.services.neuron_index import index_neuron_links
+from brainkm.services.memory import forget_neuron, supersede_neuron, token_count
+from brainkm.services.memory_writer import write_indexed_memory
 from brainkm.services.outbound import flush_outbound_gate_events
 from brainkm.services.provenance import compact_sources_for_node
 from brainkm.services.recall import recall_live
@@ -149,8 +149,9 @@ def handle_remember(
         )
 
     assert request.title is not None and request.body is not None
-    record = remember_neuron(
+    record, linked = write_indexed_memory(
         conn,
+        config=cfg,
         title=request.title,
         content=request.body,
         kind=request.kind,
@@ -158,17 +159,6 @@ def handle_remember(
         tags=request.tags,
         session_id=request.session_id,
         source="mcp_remember",
-        compress=cfg.compression.write_time,
-        max_body_tokens=cfg.compression.max_body_tokens,
-        semantic_enabled=cfg.semantic_enabled(),
-    )
-    linked = index_neuron_links(
-        conn,
-        record.id,
-        title=record.title,
-        content=record.content or "",
-        tags=request.tags,
-        kind=request.kind,
     )
     suggestions = detect_conflicts(
         conn,

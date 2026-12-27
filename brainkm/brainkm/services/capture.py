@@ -16,14 +16,13 @@ from brainkm.logging_config import get_logger
 from brainkm.models.brain_config import BrainConfig
 from brainkm.models.distill import CaptureResult
 from brainkm.services.chunks import (
-    link_chunk_sources,
     persist_message_chunks,
     prepare_distill_rounds,
     prepare_message_chunks,
     reuse_legacy_chunks,
 )
 from brainkm.services.config_loader import load_brain_config
-from brainkm.services.memory import new_ulid, remember_neuron
+from brainkm.services.memory_writer import write_indexed_memory
 from brainkm.services.quality import existing_neuron_fingerprints, filter_distilled
 from brainkm.services.review import enqueue_for_review
 
@@ -174,8 +173,9 @@ def capture_transcript_file(
             if not item.is_atomic():
                 continue
             try:
-                record = remember_neuron(
+                record, _ = write_indexed_memory(
                     conn,
+                    config=cfg,
                     title=item.title,
                     content=item.body,
                     kind="memory",
@@ -183,28 +183,13 @@ def capture_transcript_file(
                     tags=item.tags,
                     source=f"capture:{distill_mode}",
                     session_id=parsed.session_id,
-                    node_id=new_ulid(),
                     confidence=item.confidence,
-                    semantic_enabled=cfg.semantic_enabled(),
-                    compress=cfg.compression.write_time
-                    and item.subtype not in {"decision", "rule"},
-                    max_body_tokens=cfg.compression.max_body_tokens,
+                    chunk_ids=item.chunk_ids,
                 )
             except RedactionBlockedError as exc:
                 logger.warning("Skipped distilled neuron blocked by redaction: %s", exc)
                 continue
 
-            link_chunk_sources(conn, chunk_ids=item.chunk_ids, neuron_id=record.id)
-            from brainkm.services.neuron_index import index_neuron_links
-
-            index_neuron_links(
-                conn,
-                record.id,
-                title=record.title,
-                content=record.content,
-                tags=item.tags,
-                kind="memory",
-            )
             if item.confidence < cfg.learning.auto_capture_confidence:
                 enqueue_for_review(conn, record.id, project_dir=review_project_dir)
             neuron_ids.append(record.id)
