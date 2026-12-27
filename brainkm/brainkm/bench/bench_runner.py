@@ -295,7 +295,7 @@ def format_suite_result(result: BenchSuiteResult) -> str:
             "gold checklist is the hard gate."
         )
     if result.suite == "retrieval":
-        lines.append("Retrieval: held-out gold corpus; metrics are means over ranking queries.")
+        lines.append("Retrieval: regression corpus; metrics are means over ranking queries.")
     if result.suite == "eval":
         lines.append(
             "Eval aggregates retrieval + task + latency + canaries. "

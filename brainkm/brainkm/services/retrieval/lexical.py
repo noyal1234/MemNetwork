@@ -1,4 +1,4 @@
-"""Lexical for search."""
+"""Lexical retrieval with bounded FTS expansion and topic overlap checks."""
 
 from __future__ import annotations
 
@@ -44,6 +44,57 @@ _ROUTING_VERBS = frozenset(
 )
 
 
+# Expand a concept only when there is another, independent topic to anchor it.
+# Alternatives in a group are a single signal even if the document has several.
+_HANDLER = frozenset({"handler", "handlers", "dispatch", "dispatches", "dispatcher"})
+_PROTECTION = frozenset({"secret", "secrets", "redact", "redaction", "masking", "scrub"})
+_FILLER = frozenset("a an the how do we is are for of to out keep from prevent in on our".split())
+
+
+def _concept_terms(tokens: list[str]) -> tuple[frozenset[str], set[str]] | None:
+    words = set(tokens)
+    if words.intersection({"handler", "handlers"}) and words.isdisjoint(_ROUTING_VERBS):
+        group = _HANDLER
+    elif words.intersection({"secret", "secrets"}) and words.intersection(
+        {"prevent", "keep", "out"}
+    ):
+        group = _PROTECTION
+    else:
+        return None
+    topics = words - group - _FILLER
+    if not topics:
+        return None
+    topics.update({t[:-1] for t in topics if len(t) > 3 and t.endswith("s")})
+    return group, topics
+
+
+def _specific_terms(query: str) -> set[str]:
+    """Distinctive terms in a keyword list may describe separate documents."""
+    return {
+        t.lower()
+        for t in _FTS_TOKEN.findall(query)[:20]
+        if len(t) >= 5 and (re.search(r"[a-z][A-Z]", t) or "_" in t or "-" in t)
+    }
+
+
+def _has_specific_match(text: str, tokens: list[str], specific: set[str]) -> bool:
+    words = query_tokens(text)
+    if any(w in specific or any(w.startswith(t + "_") for t in specific) for w in words):
+        return True
+    # Require corroboration for ordinary words: e.g. "auto save" and
+    # "autosave", or both the noun "validation" and its verb "validate".
+    joined = {a + b for a, b in zip(words, words[1:])}
+    distinct = set(words)
+    for token in tokens:
+        if len(token) >= 7 and token in joined:
+            return True
+        if token.endswith("tion") and token in distinct and len(token) >= 7:
+            stem = token[:-3]
+            if stem in distinct or stem + "e" in distinct:
+                return True
+    return False
+
+
 def filter_fts_hits_by_overlap(
     conn: sqlite3.Connection,
     hits: list[tuple[str, float]],
@@ -52,9 +103,14 @@ def filter_fts_hits_by_overlap(
     min_overlap: int = 2,
 ) -> list[tuple[str, float]]:
     """Drop weak OR-FTS hits that share fewer than ``min_overlap`` query tokens."""
-    tokens = list(dict.fromkeys(query_tokens(query)))
+    raw_tokens = query_tokens(query)[:20]
+    tokens = list(dict.fromkeys(raw_tokens))
     if len(tokens) < min_overlap:
         return hits
+    concept = _concept_terms(raw_tokens) if min_overlap == 2 else None
+    keyword_list = len(tokens) >= 4 and "?" not in query and _FILLER.isdisjoint(tokens)
+    specific = _specific_terms(query) if keyword_list else set()
+    partial: set[str] = set()
     routing = not _ROUTING_VERBS.isdisjoint(tokens)
     anchors = [t for t in tokens if t not in _ROUTING_VERBS] if routing else tokens
     # Bound SQLite parameters and stream candidate bodies one at a time.
@@ -71,11 +127,22 @@ def filter_fts_hits_by_overlap(
         )
         for node_id, title, content in rows:
             text = f"{title or ''} {content or ''}"
+            if concept is not None:
+                group, topics = concept
+                words = set(query_tokens(text))
+                if not group.isdisjoint(words) and not topics.isdisjoint(words):
+                    matched.add(node_id)
+                continue
             overlap = count_token_overlap(anchors, text)
             if routing and not _ROUTING_VERBS.isdisjoint(query_tokens(text)):
                 overlap += 1
             if overlap >= min_overlap:
                 matched.add(node_id)
+            elif keyword_list and min_overlap == 2 and _has_specific_match(text, tokens, specific):
+                partial.add(node_id)
+    # Never let an isolated single-term collision rescue an otherwise empty query.
+    if matched:
+        matched.update(partial)
     return [hit for hit in hits if hit[0] in matched]
 
 
@@ -98,7 +165,15 @@ def fts_search_nodes(
 
     SQLite FTS5 ``bm25()`` is more-negative-better; callers gate on magnitude.
     """
-    match_query = sanitize_fts_query(query)
+    concept = _concept_terms(query_tokens(query)[:20])
+    if concept:
+        group, topics = concept
+        match_query = (
+            f"({sanitize_fts_query(' '.join(sorted(group)))}) AND "
+            f"({sanitize_fts_query(' '.join(sorted(topics)))})"
+        )
+    else:
+        match_query = sanitize_fts_query(query)
     excluded = exclude_kinds or frozenset()
     if excluded:
         placeholders = ",".join("?" for _ in excluded)

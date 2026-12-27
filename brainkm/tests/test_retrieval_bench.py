@@ -27,3 +27,22 @@ def test_retrieval_suite_meets_floors(tmp_path) -> None:
 
 def format_cases(result) -> str:
     return "\n".join(f"{c.name}: {c.passed} {c.detail}" for c in result.cases)
+
+
+def test_report_identifies_a_failed_query_without_printing_its_body(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from brainkm.bench import retrieval_bench
+
+    fixture = load_package_retrieval_fixture()
+    missing = replace(fixture.queries[0], id="missing_case", query="unfindable_private_marker")
+    monkeypatch.setattr(
+        retrieval_bench,
+        "load_package_retrieval_fixture",
+        lambda: replace(fixture, queries=[missing]),
+    )
+    result = retrieval_bench.run_retrieval_suite(tmp_path)
+    metrics = {case.name: case.detail for case in result.cases}
+    for metric in ("precision_at_1", "recall_at_5"):
+        assert "misses=1 [missing_case]" in metrics[metric]
+        assert missing.query not in metrics[metric]

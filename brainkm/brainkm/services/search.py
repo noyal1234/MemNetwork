@@ -29,6 +29,7 @@ from brainkm.services.retrieval.lexical import (
 from brainkm.services.retrieval.lexical import fts_search_nodes as fts_search_nodes
 from brainkm.services.retrieval.lexical import query_tokens as query_tokens
 from brainkm.services.retrieval.lexical import sanitize_fts_query as sanitize_fts_query
+from brainkm.services.retrieval.replacements import replacement_ids
 from brainkm.services.semantic import reciprocal_rank_fusion, vector_search_nodes
 
 TYPE_MULTIPLIERS: dict[tuple[str, str | None], float] = {
@@ -155,6 +156,7 @@ def rank_activated_nodes(
     boost_subtypes: tuple[str, ...] = (),
     recall: RecallConfig | None = None,
     direct_match_ids: frozenset[str] | None = None,
+    identifiers: frozenset[str] = frozenset(),
 ) -> list[RankedNode]:
     """Score activated nodes.
 
@@ -214,6 +216,9 @@ def rank_activated_nodes(
         # co_activated can bury the neuron that actually answers the query.
         if direct_match_ids and node_id in direct_match_ids:
             multiplier *= recall_cfg.direct_match_boost
+            # FTS tokenizes punctuation. Prefer an exact symbol over its component words.
+            if identifiers and not identifiers.isdisjoint(query_tokens(f"{title} {content or ''}")):
+                multiplier *= 1.25
         score = info.activation * float(confidence) * multiplier
         score *= _decay_multiplier(
             updated_at,
@@ -250,13 +255,18 @@ def hybrid_seed(
     fts_limit: int = 20,
     semantic: SemanticConfig | None = None,
     prefer_vector: bool = True,
+    fts_hits: list[tuple[str, float]] | None = None,
 ) -> list[tuple[str, float]]:
     """FTS seeds fused with vector hits via RRF when semantic is enabled."""
-    fts = fts_search_nodes(
-        conn,
-        query,
-        limit=fts_limit,
-        exclude_kinds=_RECALL_SEED_EXCLUDE_KINDS,
+    fts = (
+        fts_hits
+        if fts_hits is not None
+        else fts_search_nodes(
+            conn,
+            query,
+            limit=fts_limit,
+            exclude_kinds=_RECALL_SEED_EXCLUDE_KINDS,
+        )
     )
     sem = semantic or SemanticConfig()
     if not sem.enabled or not prefer_vector:
@@ -337,6 +347,7 @@ def recall_with_bfs(
         fts_limit=fts_limit,
         semantic=semantic_cfg,
         prefer_vector=routing.prefer_vector or semantic_cfg.enabled,
+        fts_hits=fts_only,
     )
 
     # Path / hook seeds (file-centric neighborhood).
@@ -348,10 +359,18 @@ def recall_with_bfs(
     seed_map = {node_id: max(0.1, float(score)) for node_id, score in seeds}
     for sid in path_seeds:
         seed_map.setdefault(sid, 0.85)
+    successors, predecessor_scores = replacement_ids(conn, query, fts_only)
+    if successors:
+        # Preserve the original BM25 evidence for confidence and abstention.
+        strength = max(seed_map.values(), default=1.0)
+        for sid in sorted(successors):
+            seed_map[sid] = strength * 2
     seeds = list(seed_map.items())
 
     # Abstain on FTS BM25 distribution when available — skip when path seeds rescue.
-    seed_scores = [score for _, score in fts_only] if fts_only else [s for _, s in seeds]
+    seed_scores = [score for _, score in fts_only] + predecessor_scores
+    if not seed_scores:
+        seed_scores = [s for _, s in seeds]
 
     if path_seeds:
         # File-centric seeding is an explicit signal; do not abstain solely on weak BM25.
@@ -412,6 +431,7 @@ def recall_with_bfs(
         boost_subtypes=routing.boost_subtypes,
         recall=recall_cfg,
         direct_match_ids=frozenset(fts_bm25_by_id),
+        identifiers=frozenset(t for t in query_tokens(query) if "_" in t),
     )
 
     if recall_cfg.rerank:

@@ -1,4 +1,4 @@
-"""Retrieval ranking bench — Recall@k / MRR / nDCG on held-out gold corpus."""
+"""Retrieval ranking bench — Recall@k / MRR / nDCG on regression corpus."""
 
 from __future__ import annotations
 
@@ -121,6 +121,8 @@ def run_retrieval_suite(_db_path: Path) -> BenchSuiteResult:
 
         recall_rank = RecallConfig(abstain_on_low_confidence=False)
         recall_abs = RecallConfig(abstain_on_low_confidence=True)
+        top_misses: list[str] = []
+        incomplete: list[str] = []
         ranking_r1: list[float] = []
         ranking_r5: list[float] = []
         ranking_p1: list[float] = []
@@ -174,6 +176,10 @@ def run_retrieval_suite(_db_path: Path) -> BenchSuiteResult:
             ranking_p5.append(precision_at_k(ranked, item.relevant_ids, k=5))
             ranking_mrr.append(mrr(ranked, item.relevant_ids))
             ranking_ndcg.append(ndcg_at_k(ranked, grades, k=5))
+            if not ranking_p1[-1]:
+                top_misses.append(item.id)
+            if ranking_r5[-1] < 1:
+                incomplete.append(item.id)
     finally:
         cleanup_ephemeral_project(project_dir, conn)
         set_skip_rolling_scores(False)
@@ -190,6 +196,13 @@ def run_retrieval_suite(_db_path: Path) -> BenchSuiteResult:
     abstain_acc = (abstain_correct / abstain_total) if abstain_total else 1.0
     theme_leak_acc = (theme_leak_correct / theme_leak_total) if theme_leak_total else 1.0
 
+    def _misses(ids: list[str]) -> str:
+        # Only report fixture IDs. Keep CLI and CI output bounded.
+        preview = ", ".join(ids[:10])
+        if len(ids) > 10:
+            preview += f" (+{len(ids) - 10} more)"
+        return f" misses={len(ids)}" + (f" [{preview}]" if ids else "")
+
     floors = fixture.floors
     cases = [
         BenchCaseResult(
@@ -200,12 +213,16 @@ def run_retrieval_suite(_db_path: Path) -> BenchSuiteResult:
         BenchCaseResult(
             name="recall_at_5",
             passed=mean_r5 >= floors.get("recall_at_5", 0.55),
-            detail=f"{mean_r5:.3f} (floor>={floors.get('recall_at_5', 0.55):.2f}, n={len(ranking_r5)})",  # noqa: E501
+            detail=(
+                f"{mean_r5:.3f} (floor>={floors.get('recall_at_5', 0.55):.2f}, n={len(ranking_r5)})"
+                + _misses(incomplete)
+            ),
         ),
         BenchCaseResult(
             name="precision_at_1",
             passed=mean_p1 >= floors.get("precision_at_1", 0.35),
-            detail=f"{mean_p1:.3f} (floor>={floors.get('precision_at_1', 0.35):.2f})",
+            detail=f"{mean_p1:.3f} (floor>={floors.get('precision_at_1', 0.35):.2f})"
+            + _misses(top_misses),
         ),
         BenchCaseResult(
             name="precision_at_5",

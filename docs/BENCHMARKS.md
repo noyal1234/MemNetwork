@@ -208,6 +208,28 @@ Also: [chunked mid-day run](benchmarks/2026-07-19-longmemeval-chunked.md) (R@5 0
 | `scale` | R@5 + p95 latency at 1k / 10k (/ 50k) synthetic neurons |
 | `cost` | Injected tokens/session + distill tokens + $/yr model |
 
+### Phase 3 retrieval regression results
+
+Run `brainkm bench run retrieval --fixture-only` to reproduce the ranking check.
+It builds an isolated database of 36 records. Of the 64 queries, 54 test ranking,
+five test abstention and five check for unrelated results. The CLI lists up to
+ten fixture IDs for incorrect first results and incomplete top-five answers.
+
+| Metric | Before (01ffaea) | Phase 3 |
+|---|---:|---:|
+| Precision@1 | 0.926 | 1.000 |
+| Recall@1 | 0.796 | 0.870 |
+| Recall@5 | 0.907 | 1.000 |
+| Precision@5 | 0.735 | 0.772 |
+| MRR | 0.935 | 1.000 |
+| nDCG@5 | 0.908 | 0.997 |
+
+All 54 first results were relevant. Several queries have multiple relevant records,
+so a single result can cover only part of the answer. Precision@5 uses the number
+of results actually returned, up to five. Both controls stayed at 5/5.
+The nine missed queries informed development. Treat these numbers as regression
+results on the unchanged fixture. Accuracy on unseen projects remains unmeasured.
+
 ### What we refuse to claim
 
 - CMA is **not** “LongMemEval-S R@5”. Different protocol and corpus.
