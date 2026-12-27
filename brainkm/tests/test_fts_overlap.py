@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from brainkm.db.connection import connect
 from brainkm.db.migrate import migrate
 from brainkm.services.search import (
@@ -76,5 +78,35 @@ def test_delegation_query_keeps_topic_anchor(brain_db):
         insert_node(conn, node_id="unrelated", title="Dispatch and delegate", content="Queues")
         hits = fts_search_nodes(conn, "Where do webhook handlers delegate requests?")
         assert [node_id for node_id, _ in hits] == ["match"]
+    finally:
+        conn.close()
+
+
+def test_repeated_terms_cannot_supply_missing_anchor(brain_db):
+    conn = connect(brain_db)
+    try:
+        insert_node(conn, node_id="partial", title="Webhook payload")
+        insert_node(conn, node_id="full", title="Webhook retry policy")
+        hits = fts_search_nodes(conn, "webhook Webhook retry")
+        assert [node_id for node_id, _ in hits] == ["full"]
+        assert len(fts_search_nodes(conn, "webhook Webhook")) == 2
+    finally:
+        conn.close()
+
+
+def test_overlap_filter_batches_reads_and_preserves_scores(brain_db):
+    conn = connect(brain_db)
+    try:
+        hits = [(str(i), -float(i)) for i in reversed(range(20))]
+        for node_id, _ in hits:
+            insert_node(conn, node_id=node_id, title="Webhook retry policy")
+        queries = []
+        conn.set_trace_callback(queries.append)
+        assert filter_fts_hits_by_overlap(conn, hits + [("absent", -1)], "webhook retry") == hits
+        assert len(queries) == 1
+        queries.clear()
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 7)
+        assert filter_fts_hits_by_overlap(conn, hits, "webhook retry") == hits
+        assert len(queries) == 3
     finally:
         conn.close()

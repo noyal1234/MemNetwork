@@ -52,26 +52,31 @@ def filter_fts_hits_by_overlap(
     min_overlap: int = 2,
 ) -> list[tuple[str, float]]:
     """Drop weak OR-FTS hits that share fewer than ``min_overlap`` query tokens."""
-    tokens = query_tokens(query)
+    tokens = list(dict.fromkeys(query_tokens(query)))
     if len(tokens) < min_overlap:
         return hits
     routing = not _ROUTING_VERBS.isdisjoint(tokens)
     anchors = [t for t in tokens if t not in _ROUTING_VERBS] if routing else tokens
-    filtered: list[tuple[str, float]] = []
-    for node_id, score in hits:
-        row = conn.execute(
-            "SELECT title, content FROM nodes WHERE id = ? AND valid_until IS NULL",
-            (node_id,),
-        ).fetchone()
-        if row is None:
-            continue
-        text = f"{row[0] or ''} {row[1] or ''}"
-        overlap = count_token_overlap(anchors, text)
-        if routing and not _ROUTING_VERBS.isdisjoint(query_tokens(text)):
-            overlap += 1
-        if overlap >= min_overlap:
-            filtered.append((node_id, score))
-    return filtered
+    # Bound SQLite parameters and stream candidate bodies one at a time.
+    # Reapply the mask to the original list to preserve BM25 order and scores.
+    matched: set[str] = set()
+    batch_size = min(500, conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER))
+    for offset in range(0, len(hits), batch_size):
+        ids = [node_id for node_id, _ in hits[offset : offset + batch_size]]
+        placeholders = ",".join("?" for _ in ids)
+        rows = conn.execute(
+            f"SELECT id, title, content FROM nodes WHERE valid_until IS NULL "
+            f"AND id IN ({placeholders})",
+            ids,
+        )
+        for node_id, title, content in rows:
+            text = f"{title or ''} {content or ''}"
+            overlap = count_token_overlap(anchors, text)
+            if routing and not _ROUTING_VERBS.isdisjoint(query_tokens(text)):
+                overlap += 1
+            if overlap >= min_overlap:
+                matched.add(node_id)
+    return [hit for hit in hits if hit[0] in matched]
 
 
 def sanitize_fts_query(query: str) -> str:
