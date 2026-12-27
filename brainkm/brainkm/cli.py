@@ -1758,6 +1758,21 @@ def export_cmd(
     typer.echo(f"Exported {result.neuron_count} neurons to {result.path}")
 
 
+@app.command("deduplicate")
+def deduplicate_cmd(
+    project_dir: Path | None = typer.Option(None, "--project-dir"),
+    apply: bool = typer.Option(False, "--apply", help="Back up the database and apply repairs"),
+) -> None:
+    """Preview repeated transcript batches and exact auto-captured memory duplicates."""
+    from brainkm.services.duplicate_repair import repair_duplicates
+
+    result = repair_duplicates(project_dir, apply=apply)
+    mode = "Applied" if apply else "Preview"
+    typer.echo(f"{mode}: duplicate_chunks={result.chunks}, duplicate_memories={result.memories}")
+    if result.backup:
+        typer.echo(f"Backup: {result.backup}")
+
+
 @app.command("repair")
 def repair_cmd(
     project_dir: Path | None = typer.Option(None, "--project-dir"),

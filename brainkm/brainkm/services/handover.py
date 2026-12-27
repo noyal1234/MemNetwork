@@ -14,10 +14,11 @@ from brainkm.db.migrate import migrate
 from brainkm.db.paths import brain_db_path, brain_dir
 from brainkm.logging_config import get_logger
 from brainkm.models.brain_config import BrainConfig
-from brainkm.models.distill import DistilledNeuron, ParsedTranscript
+from brainkm.models.distill import DistilledNeuron, StoredChunk
 from brainkm.models.handover import HandoverResult, PreCompactHookPayload
 from brainkm.services.capture import capture_transcript_file
-from brainkm.services.chunks import link_chunk_sources
+from brainkm.services.chunks import link_chunk_sources, prepare_message_chunks, reuse_legacy_chunks
+from brainkm.services.compress import compress_body
 from brainkm.services.config_loader import load_brain_config
 from brainkm.services.memory import new_ulid, remember_neuron
 
@@ -68,12 +69,12 @@ def _title_from_text(text: str) -> str:
     return cleaned[: _TITLE_MAX - 3].rstrip() + "..."
 
 
-def _context_neuron(parsed: ParsedTranscript, *, chunk_ids: list[str]) -> DistilledNeuron | None:
+def _context_neuron(chunks: list[StoredChunk]) -> DistilledNeuron | None:
     """Capture the latest user turn as session context for post-compact recall."""
-    for message in reversed(parsed.messages):
+    for message in reversed(chunks):
         if message.role != "user":
             continue
-        text = message.text.strip()
+        text = message.content.strip()
         if len(text) < 20:
             continue
         neuron = DistilledNeuron(
@@ -81,24 +82,11 @@ def _context_neuron(parsed: ParsedTranscript, *, chunk_ids: list[str]) -> Distil
             title=_title_from_text(text),
             body=text,
             tags=["handover", "context"],
-            chunk_ids=list(chunk_ids),
+            chunk_ids=[message.id],
         )
         if neuron.is_atomic():
             return neuron
     return None
-
-
-def _latest_user_chunk_ids(conn, session_id: str) -> list[str]:
-    row = conn.execute(
-        """
-        SELECT id FROM session_chunks
-        WHERE session_id = ? AND role = 'user'
-        ORDER BY ts DESC
-        LIMIT 1
-        """,
-        (session_id,),
-    ).fetchone()
-    return [str(row[0])] if row else []
 
 
 def _write_handover_export(
@@ -136,31 +124,41 @@ def _maybe_add_context_neuron(
     session_id: str,
 ) -> int:
     parsed = parse_transcript_file(transcript_path, session_id=session_id)
-    chunk_ids = _latest_user_chunk_ids(conn, parsed.session_id)
-    context = _context_neuron(parsed, chunk_ids=chunk_ids)
+    chunks = prepare_message_chunks(parsed)
+    reuse_legacy_chunks(conn, chunks)
+    context = _context_neuron(chunks)
     if context is None:
         return 0
 
+    body = compress_body(context.body, max_tokens=120, kind="memory", subtype="context")
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    # An overlapping checkpoint can finish first, or the file may have grown since capture.
+    if not conn.execute("SELECT 1 FROM session_chunks WHERE id=?", context.chunk_ids).fetchone():
+        return 0
+    if conn.execute(
+        """SELECT 1 FROM nodes WHERE session_id=? AND source='handover:context'
+           AND title=? AND content=? AND valid_until IS NULL""",
+        (session_id, context.title, body),
+    ).fetchone():
+        return 0
     try:
         record = remember_neuron(
             conn,
             title=context.title,
-            content=context.body,
+            content=body,
             kind="memory",
             subtype="context",
             tags=context.tags,
             source="handover:context",
             session_id=parsed.session_id,
             node_id=new_ulid(),
-            compress=True,
-            max_body_tokens=120,
         )
     except RedactionBlockedError as exc:
         logger.warning("Skipped context neuron blocked by redaction: %s", exc)
         return 0
 
-    if chunk_ids:
-        link_chunk_sources(conn, chunk_ids=chunk_ids, neuron_id=record.id)
+    link_chunk_sources(conn, chunk_ids=context.chunk_ids, neuron_id=record.id)
     return 1
 
 
@@ -273,7 +271,7 @@ def run_handover(
                 """
                 SELECT subtype, title, content
                 FROM nodes
-                WHERE session_id = ? AND kind = 'memory'
+                WHERE session_id = ? AND kind = 'memory' AND valid_until IS NULL
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,

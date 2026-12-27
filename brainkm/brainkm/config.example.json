@@ -30,7 +30,7 @@
     "transcripts": true,
     "plan_files": true,
     "plan_glob": ".cursor/plans/*.plan.md",
-    "distill_mode": "cursor",
+    "distill_mode": "rules",
     "max_auto_neurons_per_session": 50,
     "max_neurons_per_plan": 20,
     "auto_observe": false,

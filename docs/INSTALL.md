@@ -44,7 +44,7 @@ cd ~/tools/MemNetwork
 bash brainkm/scripts/setup_dev.sh
 source .venv/bin/activate
 pip install -e "./brainkm[tui]"   # recommended — enables brainkm configure
-brainkm version   # expect 0.9.0
+brainkm version   # expect 0.9.1
 ```
 
 This creates `.venv` and the `brainkm` binary. It does **not** yet create a brain for your app — that is the next step.
@@ -87,7 +87,7 @@ Your app gets its own `.brain/` plus host MCP/hooks/rules. MCP/hooks invoke the 
 
 1. Open **your app** as the IDE workspace (not only the MemNetwork clone).
 2. Reload MCP servers / restart the IDE.
-3. Confirm tools appear (`recall`, `context_pack`, … — eight tools in 0.9.0).
+3. Confirm tools appear (`recall`, `context_pack`, … — eight tools in 0.9.1).
 4. Optional: `brainkm viz --project-dir /path/to/your-app`
 
 ### Groq / secrets

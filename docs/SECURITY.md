@@ -23,7 +23,8 @@ a neuron body is included in an agent-facing pack (outbound injection gate).
 
 ## Network
 
-- Default distill mode is offline (`rules`) or local (`ollama` / hashing embeddings).
+- New projects default to offline `rules`. Installing another client preserves the project’s configured provider. Select a host CLI or Ollama explicitly in `brainkm configure`. Host CLIs may send sanitized conversation excerpts to their providers.
+- Capture filters messages before passing them to any distillation backend. Pattern matching cannot guarantee removal of every sensitive detail. Use `rules` for local-only extraction.
 - Optional Groq requires `GROQ_API_KEY` **and** `capture.cloud_distill_acknowledged: true` (otherwise falls back to `rules`).
 - MCP HTTP (`brainkm serve`) binds to `127.0.0.1` by default; non-loopback needs `--allow-remote` / `mcp.allow_remote`.
 - `/mcp` requires `Authorization: Bearer <token>` from `.brain/mcp_http_token` (gitignored; written by `connect` / `install --http`).

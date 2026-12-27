@@ -207,13 +207,14 @@ async def test_wizard_distill_mode_selection_writes_config(tmp_path: Path) -> No
 
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_DISTILL
-        assert screen._distill_mode == "cursor"
+        assert screen._distill_mode == "rules"
 
         from textual.widgets import RadioSet
 
         radio_set = screen.query_one("#wizard-distill-radio", RadioSet)
         radio_set.focus()
-        # Order: cursor, claude, antigravity, codex, ollama, groq
+        # Move from offline rules through Cursor to Claude.
+        radio_set.action_next_button()
         radio_set.action_next_button()
         radio_set.action_toggle_button()
         await pilot.pause(0.1)
@@ -248,8 +249,10 @@ async def test_wizard_cursor_cli_skip_advances(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
         await pilot.pause(0.3)
-        # client, install, doctor, semantic, distill (default cursor)
-        for _ in range(5):
+        # client, install, doctor, semantic, distill (explicit cursor)
+        for step in range(5):
+            if step == 4:
+                await pilot.click("#radio-distill-cursor")
             await pilot.click("#btn-wizard-run")
             await pilot.pause(1.5)
 
@@ -267,7 +270,9 @@ async def test_wizard_cursor_cli_run_with_mocked_install(tmp_path: Path) -> None
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
         await pilot.pause(0.3)
-        for _ in range(5):
+        for step in range(5):
+            if step == 4:
+                await pilot.click("#radio-distill-cursor")
             await pilot.click("#btn-wizard-run")
             await pilot.pause(1.5)
 
@@ -314,8 +319,10 @@ async def test_wizard_claude_cli_step_auto_skipped_when_claude_not_selected(
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
         await pilot.pause(0.3)
-        # client, install, doctor, semantic, distill (default cursor)
-        for _ in range(5):
+        # client, install, doctor, semantic, distill (explicit cursor)
+        for step in range(5):
+            if step == 4:
+                await pilot.click("#radio-distill-cursor")
             await pilot.click("#btn-wizard-run")
             await pilot.pause(1.5)
 
@@ -341,7 +348,9 @@ async def test_wizard_claude_cli_run_with_mocked_install(tmp_path: Path) -> None
         screen.query_one("#wizard-app-claude", Checkbox).value = True
 
         # client, install, doctor, semantic, distill, cursor-cli (skip) → claude-cli
-        for _ in range(5):
+        for step in range(5):
+            if step == 4:
+                await pilot.click("#radio-distill-cursor")
             await pilot.click("#btn-wizard-run")
             await pilot.pause(1.5)
         await pilot.click("#btn-wizard-skip")

@@ -372,7 +372,7 @@ def enable_claude_mcpjson_approval(
     except json.JSONDecodeError:
         return "~/.claude.json is not valid JSON — skipped MCP server approval patch."
     if not isinstance(data, dict):
-        return "~/.claude.json has an unexpected top-level shape — skipped MCP server approval patch."
+        return "~/.claude.json has an unexpected shape — skipped MCP server approval patch."
 
     projects = data.setdefault("projects", {})
     if not isinstance(projects, dict):
@@ -469,7 +469,7 @@ def ensure_antigravity_mcp_config_permissions(
     *,
     server_key: str = BRAINKM_MCP_SERVER_KEY,
 ) -> Path:
-    """Ensure ``.agents/mcp_config.json`` contains pre-authorized permissions for all 8 brainkm tools."""
+    """Ensure ``.agents/mcp_config.json`` pre-authorizes the brainkm tools."""
     root = resolve_project_dir(root)
     path = root / ".agents" / "mcp_config.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -881,10 +881,6 @@ def build_mcp_config(
     )
 
 
-def _cli_on_path(name: str) -> bool:
-    return shutil.which(name) is not None
-
-
 def _deep_merge_dict(base: dict[str, object], incoming: dict[str, object]) -> dict[str, object]:
     merged = dict(base)
     for key, value in incoming.items():
@@ -1270,10 +1266,10 @@ def run_install(
 ) -> InstallResult:
     """Install brainkm into a target project."""
     from brainkm.services.client_adapters import get_client_adapter
-    from brainkm.services.config_loader import save_brain_config
+    from brainkm.services.config_loader import load_brain_config, save_brain_config
 
     root = resolve_project_dir(project_dir)
-    cfg = config or BrainConfig()
+    cfg = config or load_brain_config(root)
     if http:
         cfg = cfg.model_copy(
             update={
@@ -1286,72 +1282,12 @@ def run_install(
     result = InstallResult(project_dir=root)
     adapter = get_client_adapter(client)
 
-    # Client-specific distill defaults (schema default is cursor).
-    if adapter.kind == "antigravity":
-        if _cli_on_path("agy"):
-            cfg = cfg.model_copy(
-                update={
-                    "capture": cfg.capture.model_copy(
-                        update={"distill_mode": "antigravity", "auto_observe": True}
-                    )
-                }
-            )
-        else:
-            mode = cfg.capture.distill_mode
-            if mode in ("cursor", "mcp"):
-                mode = "rules"
-            cfg = cfg.model_copy(
-                update={
-                    "capture": cfg.capture.model_copy(
-                        update={"distill_mode": mode, "auto_observe": True}
-                    )
-                }
-            )
-            result.warnings.append(
-                "agy not on PATH — distill_mode set to rules (or keep groq/ollama); "
-                "install Antigravity CLI for distill_mode=antigravity."
-            )
-    if adapter.kind == "claude":
-        if _cli_on_path("claude"):
-            cfg = cfg.model_copy(
-                update={
-                    "capture": cfg.capture.model_copy(
-                        update={"distill_mode": "claude", "auto_observe": True}
-                    )
-                }
-            )
-        else:
-            cfg = cfg.model_copy(
-                update={"capture": cfg.capture.model_copy(update={"auto_observe": True})}
-            )
-            if cfg.capture.distill_mode in ("cursor", "mcp"):
-                cfg = cfg.model_copy(
-                    update={"capture": cfg.capture.model_copy(update={"distill_mode": "rules"})}
-                )
-            result.warnings.append(
-                "claude CLI not on PATH — prefer distill_mode=claude after installing Claude Code CLI."  # noqa: E501
-            )
+    # Wiring another client must never opt the shared project into a model provider.
+    if adapter.kind in ("claude", "antigravity", "codex"):
+        cfg = cfg.model_copy(
+            update={"capture": cfg.capture.model_copy(update={"auto_observe": True})}
+        )
     if adapter.kind == "codex":
-        if _cli_on_path("codex"):
-            cfg = cfg.model_copy(
-                update={
-                    "capture": cfg.capture.model_copy(
-                        update={"distill_mode": "codex", "auto_observe": True}
-                    )
-                }
-            )
-        else:
-            cfg = cfg.model_copy(
-                update={"capture": cfg.capture.model_copy(update={"auto_observe": True})}
-            )
-            if cfg.capture.distill_mode in ("cursor", "mcp", "claude", "antigravity"):
-                cfg = cfg.model_copy(
-                    update={"capture": cfg.capture.model_copy(update={"distill_mode": "rules"})}
-                )
-            result.warnings.append(
-                "codex CLI not on PATH — distill_mode set to rules (or keep groq/ollama); "
-                "install Codex CLI for distill_mode=codex."
-            )
         result.warnings.append(
             "Codex: trust the project `.codex/` layer, then open `/hooks` and trust "
             "brainkm commands — untrusted project hooks are skipped."
@@ -1551,7 +1487,7 @@ def run_install(
             "Enable in brainkm configure → Git, or set git.commit_trace=true."
         )
 
-    # Claude / Antigravity install always persists auto_observe + distill defaults.
+    # Persist client observation settings without changing the distillation provider.
     must_save_config = (
         force
         or config is not None

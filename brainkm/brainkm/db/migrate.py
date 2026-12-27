@@ -74,7 +74,7 @@ def split_sql_statements(sql: str) -> list[str]:
     return [s for s in statements if s and s != ";"]
 
 
-def apply_migration_sql(conn: sqlite3.Connection, sql: str, *, version: str) -> None:
+def apply_migration_sql(conn: sqlite3.Connection, sql: str, *, version: str) -> bool:
     """Apply one migration + version row in a single transaction.
 
     Avoids ``executescript`` which auto-commits before the version insert.
@@ -82,6 +82,10 @@ def apply_migration_sql(conn: sqlite3.Connection, sql: str, *, version: str) -> 
     statements = split_sql_statements(sql)
     conn.execute("BEGIN IMMEDIATE")
     try:
+        # The preflight snapshot can be stale after waiting for another process.
+        if version in _applied_versions(conn):
+            conn.rollback()
+            return False
         for statement in statements:
             conn.execute(statement)
         conn.execute(
@@ -89,6 +93,7 @@ def apply_migration_sql(conn: sqlite3.Connection, sql: str, *, version: str) -> 
             (version, datetime.now(UTC).isoformat()),
         )
         conn.commit()
+        return True
     except Exception:
         conn.rollback()
         raise
@@ -118,8 +123,8 @@ def migrate(
 
             sql = migration_path.read_text(encoding="utf-8")
             logger.info("Applying migration %s", version)
-            apply_migration_sql(conn, sql, version=version)
-            newly_applied.append(version)
+            if apply_migration_sql(conn, sql, version=version):
+                newly_applied.append(version)
 
         if run_integrity_check and newly_applied:
             issues = check_fts_integrity(conn)

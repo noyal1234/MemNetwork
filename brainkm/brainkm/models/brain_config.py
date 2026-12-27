@@ -42,7 +42,7 @@ class CaptureConfig(BaseModel):
     plan_glob: str = ".cursor/plans/*.plan.md"
     distill_mode: Literal[
         "cursor", "claude", "antigravity", "codex", "ollama", "groq", "rules", "mcp"
-    ] = "cursor"
+    ] = "rules"
     max_auto_neurons_per_session: int = Field(default=50, ge=1, le=500)
     max_neurons_per_plan: int = Field(default=20, ge=1, le=200)
     auto_hygiene: bool = True

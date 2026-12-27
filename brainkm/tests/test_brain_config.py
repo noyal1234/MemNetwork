@@ -15,7 +15,7 @@ def test_brain_config_defaults() -> None:
     assert cfg.budget.total_tokens == 1500
     assert cfg.budget.dynamic_reallocation is True
     assert cfg.budget.session_start.pinned_rules == 300
-    assert cfg.capture.distill_mode == "cursor"
+    assert cfg.capture.distill_mode == "rules"
     assert cfg.recall.abstain_mode == "percentile"
     assert cfg.recall.abstain_percentile == 0.10
     assert cfg.recall.min_recall_score is None
@@ -49,7 +49,7 @@ def test_brain_config_from_example_json() -> None:
     cfg = BrainConfig.model_validate(data)
     assert cfg.budget.total_tokens == 1500
     assert cfg.capture.plan_files is True
-    assert cfg.capture.distill_mode == "cursor"
+    assert cfg.capture.distill_mode == "rules"
     assert cfg.recall.abstain_mode == "percentile"
     assert cfg.project_roots == ["."]
     assert cfg.ollama.model == "qwen2.5:3b"

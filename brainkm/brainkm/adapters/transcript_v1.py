@@ -492,7 +492,13 @@ def parse_transcript_file(
     *,
     session_id: str | None = None,
 ) -> ParsedTranscript:
-    raw = path.read_text(encoding="utf-8")
+    return parse_transcript_text(path.read_text(encoding="utf-8"), path, session_id=session_id)
+
+
+def parse_transcript_text(
+    raw: str, path: Path, *, session_id: str | None = None
+) -> ParsedTranscript:
+    """Parse exactly the snapshot used for the ingestion fingerprint."""
     lines = raw.splitlines()
     resolved_session = session_id or path.stem
     fmt = detect_transcript_format(lines)

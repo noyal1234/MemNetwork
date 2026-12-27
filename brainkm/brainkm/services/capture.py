@@ -1,4 +1,4 @@
-"""Session capture pipeline — chunks first, then distill, then neurons."""
+"""Session capture pipeline — sanitize and distill before taking the writer lock."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from brainkm.adapters.distill import distill_rounds_with_timeout, get_distill_adapter
 from brainkm.adapters.redaction import RedactionBlockedError
-from brainkm.adapters.transcript_v1 import parse_transcript_file
+from brainkm.adapters.transcript_v1 import parse_transcript_text
 from brainkm.db.connection import connect
 from brainkm.db.migrate import migrate
 from brainkm.db.paths import brain_db_path
@@ -17,8 +17,10 @@ from brainkm.models.brain_config import BrainConfig
 from brainkm.models.distill import CaptureResult
 from brainkm.services.chunks import (
     link_chunk_sources,
-    map_round_chunk_ids,
     persist_message_chunks,
+    prepare_distill_rounds,
+    prepare_message_chunks,
+    reuse_legacy_chunks,
 )
 from brainkm.services.config_loader import load_brain_config
 from brainkm.services.memory import new_ulid, remember_neuron
@@ -96,7 +98,9 @@ def capture_transcript_file(
 
     raw_bytes = transcript_path.read_bytes()
     fingerprint = transcript_fingerprint(raw_bytes)
-    parsed = parse_transcript_file(transcript_path, session_id=session_id)
+    parsed = parse_transcript_text(
+        raw_bytes.decode("utf-8"), transcript_path, session_id=session_id
+    )
     resolved_db = db_path if db_path is not None else brain_db_path(project_dir)
 
     if db_path is None and project_dir is not None:
@@ -104,21 +108,38 @@ def capture_transcript_file(
     elif db_path is not None:
         migrate(db_path=resolved_db, run_integrity_check=False)
 
+    def duplicate_result() -> CaptureResult:
+        logger.info("Skipping duplicate transcript fingerprint %s", fingerprint[:12])
+        return CaptureResult(
+            session_id=parsed.session_id,
+            skipped=True,
+            reason="duplicate fingerprint",
+            chunk_count=0,
+            neuron_count=0,
+            distill_mode=cfg.capture.distill_mode,
+        )
+
     conn = connect(resolved_db)
     try:
         if skip_duplicate and is_session_ingested(conn, fingerprint):
-            logger.info("Skipping duplicate transcript fingerprint %s", fingerprint[:12])
-            return CaptureResult(
-                session_id=parsed.session_id,
-                skipped=True,
-                reason="duplicate fingerprint",
-                chunk_count=0,
-                neuron_count=0,
-                distill_mode=cfg.capture.distill_mode,
-            )
+            return duplicate_result()
 
-        stored_chunks = persist_message_chunks(conn, parsed)
-        round_chunk_ids = map_round_chunk_ids(parsed, stored_chunks)
+        stored_chunks = prepare_message_chunks(parsed)
+        reuse_legacy_chunks(conn, stored_chunks)
+        # Reuse accepted messages when processing a growing session. A newly
+        # appended answer still needs the earlier question from the same turn.
+        known_ids = set()
+        if skip_duplicate:
+            known_ids = {
+                row[0]
+                for row in conn.execute(
+                    """SELECT c.id FROM session_chunks c
+                       JOIN ingested_sessions s ON s.session_id = c.session_id
+                       WHERE c.session_id = ? AND s.distill_mode = ?""",
+                    (parsed.session_id, cfg.capture.distill_mode),
+                )
+            }
+        rounds, round_chunk_ids = prepare_distill_rounds(parsed, stored_chunks, known_ids)
 
         adapter = get_distill_adapter(
             cfg,
@@ -128,16 +149,21 @@ def capture_transcript_file(
         )
         distilled, distill_mode = distill_rounds_with_timeout(
             adapter,
-            parsed.rounds,
+            rounds,
             round_chunk_ids=round_chunk_ids,
             max_total=cfg.capture.max_auto_neurons_per_session,
             timeout_seconds=distill_timeout_seconds,
             config=cfg,
         )
+        # Another process may have finished the same session during distillation.
+        conn.execute("BEGIN IMMEDIATE")
+        if skip_duplicate and is_session_ingested(conn, fingerprint):
+            return duplicate_result()
+        persist_message_chunks(conn, [c for c in stored_chunks if c.id not in known_ids])
         distilled = filter_distilled(
             distilled,
             max_count=cfg.capture.max_auto_neurons_per_session,
-            seen_fingerprints=existing_neuron_fingerprints(conn),
+            seen_fingerprints=existing_neuron_fingerprints(conn, session_id=parsed.session_id),
         )
 
         neuron_count = 0
@@ -159,6 +185,7 @@ def capture_transcript_file(
                     session_id=parsed.session_id,
                     node_id=new_ulid(),
                     confidence=item.confidence,
+                    semantic_enabled=cfg.semantic_enabled(),
                     compress=cfg.compression.write_time
                     and item.subtype not in {"decision", "rule"},
                     max_body_tokens=cfg.compression.max_body_tokens,

@@ -140,7 +140,7 @@ class WizardScreen(Screen):
         super().__init__()
         self._project_dir = project_dir or Path.cwd()
         self._current_step = 0
-        self._distill_mode = "cursor"
+        self._distill_mode = "rules"
         from brainkm.services.connect import detect_wired_clients
 
         detected = detect_wired_clients(self._project_dir)
@@ -932,9 +932,9 @@ class WizardScreen(Screen):
         try:
             radio_set = self.query_one("#wizard-distill-radio", RadioSet)
             idx = radio_set.pressed_index
-            self._distill_mode = mode_map.get(idx, "cursor")
+            self._distill_mode = mode_map.get(idx, "rules")
         except Exception:
-            self._distill_mode = "cursor"
+            self._distill_mode = "rules"
 
         self.log_panel.log_info(f"Selected distill mode: {self._distill_mode}")
         self._do_apply_distill()

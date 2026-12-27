@@ -260,6 +260,14 @@ def supersede_neuron(
         msg = f"node already inactive: {old_node_id}"
         raise ValueError(msg)
 
+    # Audit and edge metadata are durable too. Validate before creating a replacement.
+    if reasoning:
+        reasoning = require_clean("", reasoning).content
+    if rejected_alternatives:
+        rejected_alternatives = [
+            require_clean("", text).content for text in rejected_alternatives[:8]
+        ]
+
     if replacement is not None:
         new_record = replacement
         new_id = replacement.id
@@ -294,7 +302,7 @@ def supersede_neuron(
     if reasoning:
         meta["reasoning"] = reasoning
     if rejected_alternatives:
-        meta["rejected_alternatives"] = rejected_alternatives[:8]
+        meta["rejected_alternatives"] = rejected_alternatives
     meta_json = json.dumps(meta, separators=(",", ":")) if meta else None
     # meta_json column added in migration 007 — tolerate older DBs.
     try:
@@ -354,7 +362,7 @@ def forget_neuron(
     now = effective_at or utc_now_iso()
     payload: dict[str, Any] = {"valid_until": now}
     if reason:
-        payload["reason"] = reason
+        payload["reason"] = require_clean("", reason).content
 
     append_event(conn, "forgotten", node_id=node_id, payload=payload, ts=now)
 

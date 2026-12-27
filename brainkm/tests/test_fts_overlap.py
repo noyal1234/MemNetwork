@@ -66,3 +66,15 @@ def test_filter_skipped_for_single_token_query(tmp_path) -> None:
         assert hits
     finally:
         conn.close()
+
+
+def test_delegation_query_keeps_topic_anchor(brain_db):
+    conn = connect(brain_db)
+    try:
+        insert_node(conn, node_id="match", title="Webhook dispatch", content="Dispatch to services")
+        insert_node(conn, node_id="noise", title="Webhook format", content="JSON only")
+        insert_node(conn, node_id="unrelated", title="Dispatch and delegate", content="Queues")
+        hits = fts_search_nodes(conn, "Where do webhook handlers delegate requests?")
+        assert [node_id for node_id, _ in hits] == ["match"]
+    finally:
+        conn.close()

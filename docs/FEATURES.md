@@ -10,6 +10,8 @@ It complements the host — it does **not** replace codebase search / Grep, host
 
 ---
 
+**New in 0.9.1** — Capture filters transcript messages before distillation and uses offline rules by default. Use `brainkm deduplicate` to preview historical duplicates and `--apply` to back up the project brain and repair them.
+
 ## Why it matters for vibe coding
 
 Long agent sessions burn tokens and lose context. Compaction summarizes the chat and drops the decisions you already debated. brainkm fixes that loop across agent IDEs:

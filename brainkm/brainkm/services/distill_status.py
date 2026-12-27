@@ -17,34 +17,23 @@ logger = get_logger("services.distill_status")
 # Backend / doctor order (rules remains a real mode + timeout fallback).
 DISTILL_MODES = ("cursor", "claude", "antigravity", "codex", "rules", "ollama", "groq")
 
-# Primary TUI pickers: rules is intentionally omitted — advanced/offline fallback.
-PRIMARY_DISTILL_MODES = ("cursor", "claude", "antigravity", "codex", "ollama", "groq")
+PRIMARY_DISTILL_MODES = ("rules", "cursor", "claude", "antigravity", "codex", "ollama", "groq")
 
 DISTILL_MODE_LABELS: dict[str, str] = {
-    "cursor": (
-        "cursor — Cursor transcripts (default; free heuristic, optional Agent CLI for LLM quality)"
-    ),
+    "cursor": "cursor — Cursor transcripts (uses Agent CLI when available, else heuristic)",
     "claude": "claude — Claude Code CLI (claude -p) + optional MCP sampling",
     "antigravity": "antigravity — Antigravity CLI (agy -p)",
     "codex": "codex — OpenAI Codex CLI (codex exec)",
-    "rules": "rules — advanced raw pattern fallback (no Cursor cleanup)",
+    "rules": "rules — offline pattern matching (default)",
     "ollama": "ollama — local LLM (needs Ollama daemon)",
     "groq": "groq — cloud LLM (needs GROQ_API_KEY)",
     "mcp": "mcp — legacy alias for claude (coerced on load)",
 }
 
 
-def distill_mode_select_options(
-    *,
-    include_rules: bool = False,
-    current: str | None = None,
-) -> list[tuple[str, str]]:
-    """(label, value) pairs for Config/Wizard pickers."""
-    modes: list[str] = list(PRIMARY_DISTILL_MODES)
-    if include_rules or current == "rules":
-        if "rules" not in modes:
-            modes.insert(1, "rules")
-    return [(DISTILL_MODE_LABELS[m], m) for m in modes]
+def distill_mode_select_options() -> list[tuple[str, str]]:
+    """Include the offline option even when another provider is active."""
+    return [(DISTILL_MODE_LABELS[m], m) for m in PRIMARY_DISTILL_MODES]
 
 
 @dataclass(frozen=True)
@@ -71,7 +60,7 @@ def build_distill_status(
         apply_project_env(project_dir)
 
     cfg_path = config_path(project_dir)
-    active_mode = "cursor"
+    active_mode = "rules"
     ollama_base = "http://127.0.0.1:11434"
     groq_base = "https://api.groq.com/openai/v1"
     groq_model: str | None = None
@@ -101,7 +90,7 @@ def build_distill_status(
                 if cursor.found
                 else "heuristic active (no agent CLI)"
             ),
-            is_default=True,
+            is_default=False,
             is_active=active_mode == "cursor",
         ),
         DistillModeStatus(
@@ -129,7 +118,7 @@ def build_distill_status(
             mode="rules",
             ready=True,
             detail="pattern-match offline",
-            is_default=False,
+            is_default=True,
             is_active=active_mode == "rules",
         ),
         DistillModeStatus(

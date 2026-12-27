@@ -1,6 +1,6 @@
 [project]
 name = "brainkm"
-version = "0.9.0"
+version = "0.9.1"
 description = "MemNetwork — local project brain MCP server (SQLite FTS5 + graph memory)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,7 +22,9 @@ dependencies = [
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
-    "pytest-textual-snapshot>=1.0.0",
+    "pytest-textual-snapshot==1.0.0",
+    # The plugin uses the Syrupy 4 SVG extension API.
+    "syrupy>=4.9,<5",
     "ruff>=0.8.0",
 ]
 semantic = [
@@ -91,6 +93,7 @@ brainkm = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
 

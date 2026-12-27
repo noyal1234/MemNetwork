@@ -183,17 +183,22 @@ def existing_neuron_fingerprints(
     conn: sqlite3.Connection,
     *,
     limit: int = 500,
+    session_id: str | None = None,
 ) -> set[str]:
-    """Fingerprints of recent active memory neurons for capture-time dedup."""
+    """Include the full current session even after newer sessions fill the recent window."""
     rows = conn.execute(
         """
-        SELECT title, content
-        FROM nodes
-        WHERE valid_until IS NULL AND kind = 'memory'
-        ORDER BY updated_at DESC
-        LIMIT ?
+        WITH recent AS (
+            SELECT title, content FROM nodes
+            WHERE valid_until IS NULL AND kind = 'memory'
+            ORDER BY updated_at DESC LIMIT ?
+        )
+        SELECT title, content FROM recent
+        UNION ALL
+        SELECT title, content FROM nodes
+        WHERE session_id = ? AND valid_until IS NULL AND kind = 'memory'
         """,
-        (limit,),
+        (limit, session_id),
     ).fetchall()
     out: set[str] = set()
     for row in rows:

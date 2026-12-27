@@ -45,7 +45,8 @@ def test_build_distill_status_defaults(tmp_path: Path) -> None:
 
     by_mode = {s.mode: s for s in statuses}
     assert by_mode["cursor"].ready is True
-    assert by_mode["cursor"].is_default is True
+    assert by_mode["rules"].is_default is True
+    assert by_mode["cursor"].is_default is False
     assert by_mode["cursor"].is_active is True
     assert "heuristic" in by_mode["cursor"].detail
     assert by_mode["codex"].ready is False

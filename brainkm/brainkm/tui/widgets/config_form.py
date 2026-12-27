@@ -21,7 +21,6 @@ SECTION_FIELDS: dict[str, list[dict[str, Any]]] = {
             "key": "distill_mode",
             "label": "Distill Mode",
             "type": "select",
-            # Primary modes only; ``rules`` appears only if already active in config.
             "options": distill_mode_select_options(),
             "help": (
                 "How to extract neurons from transcripts. "
@@ -390,10 +389,6 @@ class ConfigForm(Vertical):
                         yield Switch(value=bool(current), id=field_id)
                     elif field["type"] == "select":
                         options = self._select_options(field["options"])
-                        if key == "distill_mode":
-                            options = distill_mode_select_options(
-                                current=str(current) if current else None,
-                            )
                         yield Select(
                             options,
                             value=str(current),

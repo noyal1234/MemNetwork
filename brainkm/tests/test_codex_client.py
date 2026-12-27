@@ -211,14 +211,14 @@ def test_run_install_codex_writes_toml_hooks_skill(tmp_path: Path) -> None:
     assert "OpenAI Codex" in agents.read_text(encoding="utf-8")
 
 
-def test_run_install_codex_sets_distill_mode_when_cli_present(tmp_path: Path, monkeypatch) -> None:
+def test_codex_install_keeps_offline_default(tmp_path: Path, monkeypatch) -> None:
     from brainkm.services import install as install_mod
     from brainkm.services.config_loader import load_brain_config
 
-    monkeypatch.setattr(install_mod, "_cli_on_path", lambda name: name == "codex")
+    monkeypatch.setattr(install_mod.shutil, "which", lambda name: "/bin/" + name)
     run_install(tmp_path, dev=True, force=True, client="codex", no_graph=True)
     cfg = load_brain_config(tmp_path)
-    assert cfg.capture.distill_mode == "codex"
+    assert cfg.capture.distill_mode == "rules"
     assert cfg.capture.auto_observe is True
 
 

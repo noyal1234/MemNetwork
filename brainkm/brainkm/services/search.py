@@ -107,6 +107,22 @@ def count_token_overlap(query_tokens_list: list[str], text: str) -> int:
     return hits
 
 
+# In routing questions the caller delegates and the receiving layer dispatches.
+# Treat the verbs as one concept, never as two independent matches.
+_ROUTING_VERBS = frozenset(
+    {
+        "delegate",
+        "delegates",
+        "delegated",
+        "delegating",
+        "dispatch",
+        "dispatches",
+        "dispatched",
+        "dispatching",
+    }
+)
+
+
 def filter_fts_hits_by_overlap(
     conn: sqlite3.Connection,
     hits: list[tuple[str, float]],
@@ -118,6 +134,8 @@ def filter_fts_hits_by_overlap(
     tokens = query_tokens(query)
     if len(tokens) < min_overlap:
         return hits
+    routing = not _ROUTING_VERBS.isdisjoint(tokens)
+    anchors = [t for t in tokens if t not in _ROUTING_VERBS] if routing else tokens
     filtered: list[tuple[str, float]] = []
     for node_id, score in hits:
         row = conn.execute(
@@ -127,7 +145,10 @@ def filter_fts_hits_by_overlap(
         if row is None:
             continue
         text = f"{row[0] or ''} {row[1] or ''}"
-        if count_token_overlap(tokens, text) >= min_overlap:
+        overlap = count_token_overlap(anchors, text)
+        if routing and not _ROUTING_VERBS.isdisjoint(query_tokens(text)):
+            overlap += 1
+        if overlap >= min_overlap:
             filtered.append((node_id, score))
     return filtered
 
