@@ -4,42 +4,9 @@ from __future__ import annotations
 
 import sqlite3
 
-from brainkm.adapters.redaction import require_clean
-from brainkm.services.memory import NeuronRecord, forget_neuron, remember_neuron
-
-
-def _latest_context(conn: sqlite3.Connection, session_id: str | None) -> NeuronRecord | None:
-    params: list[object] = []
-    session_clause = ""
-    if session_id:
-        session_clause = "AND session_id = ?"
-        params.append(session_id)
-
-    row = conn.execute(
-        f"""
-        SELECT id, kind, subtype, title, content, valid_from, valid_until, session_id
-        FROM nodes
-        WHERE valid_until IS NULL
-          AND kind = 'memory'
-          AND subtype = 'context'
-          {session_clause}
-        ORDER BY created_at DESC
-        LIMIT 1
-        """,
-        params,
-    ).fetchone()
-    if row is None:
-        return None
-    return NeuronRecord(
-        id=row["id"],
-        kind=row["kind"],
-        subtype=row["subtype"],
-        title=row["title"],
-        content=row["content"],
-        valid_from=row["valid_from"],
-        valid_until=row["valid_until"],
-        session_id=row["session_id"],
-    )
+from brainkm.db.neuron_repository import latest_context
+from brainkm.services.memory import NeuronRecord, forget_neuron
+from brainkm.services.memory_writer import write_memory
 
 
 def get_session_status(
@@ -47,7 +14,7 @@ def get_session_status(
     *,
     session_id: str | None = None,
 ) -> NeuronRecord | None:
-    return _latest_context(conn, session_id)
+    return latest_context(conn, session_id)
 
 
 def set_session_status(
@@ -57,12 +24,12 @@ def set_session_status(
     body: str,
     session_id: str | None = None,
 ) -> NeuronRecord:
-    cleaned = require_clean(title, body, source="session_status")
-    previous = _latest_context(conn, session_id)
-    record = remember_neuron(
+    previous = latest_context(conn, session_id)
+    record, _ = write_memory(
         conn,
-        title=cleaned.title,
-        content=cleaned.content,
+        index_links=False,
+        title=title,
+        content=body,
         kind="memory",
         subtype="context",
         tags=["session_status"],

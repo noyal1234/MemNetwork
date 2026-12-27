@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from brainkm.services.memory import new_ulid, remember_neuron
+from brainkm.services.memory import new_ulid
+from brainkm.services.memory_writer import write_memory
 from brainkm.services.remember_links import extract_path_mentions, extract_symbol_mentions
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -54,8 +55,9 @@ def ensure_concept(
     ).fetchone()
     if row:
         return node_id
-    remember_neuron(
+    write_memory(
         conn,
+        index_links=False,
         title=slug.replace("-", " "),
         content=f"Concept: {slug}",
         kind="concept",

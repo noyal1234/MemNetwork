@@ -7,7 +7,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from brainkm.models.brain_config import BrainConfig
-from brainkm.services.memory import forget_neuron, new_ulid, remember_neuron
+from brainkm.services.memory import forget_neuron, new_ulid
+from brainkm.services.memory_writer import write_memory
 
 Stage = Literal["observation", "episode", "semantic", "procedure", "other"]
 
@@ -73,8 +74,9 @@ def create_episode_neuron(
     tags: list[str] | None = None,
 ) -> object:
     """Write one episodic digest for a session."""
-    return remember_neuron(
+    record, _ = write_memory(
         conn,
+        index_links=False,
         title=title[:200],
         content=content,
         kind="memory",
@@ -85,6 +87,7 @@ def create_episode_neuron(
         tags=tags or ["episode"],
         compress=True,
     )
+    return record
 
 
 def archive_expired_observations(

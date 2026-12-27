@@ -37,7 +37,7 @@ if str(_PKG) not in sys.path:
     sys.path.insert(0, str(_PKG))
 
 from brainkm.adapters.antigravity_distill import resolve_agy_bin  # noqa: E402
-from brainkm.services.endtask_bench import (  # noqa: E402
+from brainkm.bench.endtask_bench import (  # noqa: E402
     ArmName,
     EndTaskReport,
     EndTaskRunRecord,
@@ -49,7 +49,7 @@ from brainkm.services.endtask_bench import (  # noqa: E402
     remove_worktree,
     seed_endtask_brain,
 )
-from brainkm.services.endtask_protocol import (  # noqa: E402
+from brainkm.bench.endtask_protocol import (  # noqa: E402
     PROTOCOL_VERSION,
     WITH_ARM_MCP_PREFIX,
     RunManifest,

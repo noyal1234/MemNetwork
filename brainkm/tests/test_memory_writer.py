@@ -59,3 +59,44 @@ def test_failed_provenance_preserves_caller_transaction(brain_db):
         conn.rollback()
         for table in ("nodes", "edges", "audit_log"):
             assert not conn.execute(f"SELECT 1 FROM {table}").fetchone()
+
+
+def test_observation_promotion_retries_without_duplicates(brain_db, tmp_path, monkeypatch):
+    from brainkm.models.brain_config import BrainConfig
+    from brainkm.services.memory_writer import write_memory
+    from brainkm.services.observe import promote_session_observations
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("simulated failure")
+
+    with closing(connect(brain_db)) as conn:
+        raw, _ = write_memory(
+            conn,
+            title="tool: Edit middleware.py",
+            content="Updated the authentication middleware to reject invalid sessions.",
+            source="auto_observe",
+            session_id="s",
+            subtype="observation",
+            tags=["middleware"],
+            index_links=False,
+        )
+        kwargs = dict(session_id="s", config=BrainConfig(), project_dir=tmp_path)
+        for target in ("neuron_index.index_neuron_links", "observe.enqueue_for_review"):
+            with monkeypatch.context() as patch:
+                patch.setattr("brainkm.services." + target, fail)
+                result = promote_session_observations(conn, **kwargs)
+                assert result.promoted == result.archived == 0
+                assert conn.execute("SELECT count(*) FROM nodes").fetchone()[0] == 1
+                assert conn.execute("SELECT valid_until FROM nodes").fetchone()[0] is None
+                assert not conn.execute("SELECT 1 FROM edges").fetchone()
+        result = promote_session_observations(conn, **kwargs)
+        assert result.promoted == result.archived == 1
+        assert promote_session_observations(conn, **kwargs).scanned == 0
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM edges WHERE relationship='distilled_from' AND to_id=?",
+                (raw.id,),
+            ).fetchone()[0]
+            == 1
+        )
+        assert conn.execute("SELECT 1 FROM nodes WHERE id='concept:middleware'").fetchone()

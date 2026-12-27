@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from brainkm.services.hooks import HookRunResult
 
 ClientKind = Literal["cursor", "claude", "codex", "antigravity", "generic"]
 
@@ -17,6 +21,13 @@ class HookCommand:
 
 class ClientAdapter(Protocol):
     kind: ClientKind
+    fail_soft: bool
+
+    def normalize_stdin(self, payload: str, event: str | None) -> str: ...
+
+    def hook_output(self, result: HookRunResult, event: str) -> dict | None: ...
+
+    def failure_output(self, hook: str, event: str | None) -> dict | None: ...
 
     def hook_events(self) -> list[str]: ...
 
@@ -50,7 +61,32 @@ Expand truncated ids via `recall` with `truncation_followup: true`.
 """
 
 
-class CursorClientAdapter:
+class _HookAdapter:
+    fail_soft = True
+
+    def normalize_stdin(self, payload: str, event: str | None) -> str:
+        return payload
+
+    def failure_output(self, hook: str, event: str | None) -> dict | None:
+        return None
+
+    def hook_output(self, result: HookRunResult, event: str) -> dict | None:
+        from brainkm.services.hooks import build_cursor_hook_stdout
+
+        try:
+            return build_cursor_hook_stdout(result, event)
+        except ValueError:
+            # Capture-only events have no Cursor envelope.
+            return None
+
+
+def _skipped(hook: str) -> HookRunResult:
+    from brainkm.services.hooks import HookRunResult
+
+    return HookRunResult(hook=hook, session_id=None, skipped=True, reason="hook failed")
+
+
+class CursorClientAdapter(_HookAdapter):
     kind: ClientKind = "cursor"
 
     def hook_events(self) -> list[str]:
@@ -73,7 +109,12 @@ class CursorClientAdapter:
         return ".cursor"
 
 
-class ClaudeClientAdapter:
+class ClaudeClientAdapter(_HookAdapter):
+    def hook_output(self, result: HookRunResult, event: str) -> dict | None:
+        from brainkm.services.hooks import build_claude_hook_stdout
+
+        return build_claude_hook_stdout(result, event)
+
     kind: ClientKind = "claude"
 
     def hook_events(self) -> list[str]:
@@ -120,7 +161,15 @@ class ClaudeClientAdapter:
         return ".claude"
 
 
-class CodexClientAdapter:
+class CodexClientAdapter(_HookAdapter):
+    def hook_output(self, result: HookRunResult, event: str) -> dict | None:
+        from brainkm.services.hooks import build_codex_hook_stdout
+
+        return build_codex_hook_stdout(result, event)
+
+    def failure_output(self, hook: str, event: str | None) -> dict | None:
+        return self.hook_output(_skipped(hook), event or "stop")
+
     kind: ClientKind = "codex"
 
     def hook_events(self) -> list[str]:
@@ -156,7 +205,26 @@ class CodexClientAdapter:
         return ".codex"
 
 
-class AntigravityClientAdapter:
+class AntigravityClientAdapter(_HookAdapter):
+    def hook_output(self, result: HookRunResult, event: str) -> dict | None:
+        from brainkm.services.hooks import build_antigravity_hook_stdout
+
+        return build_antigravity_hook_stdout(result, event)
+
+    def failure_output(self, hook: str, event: str | None) -> dict | None:
+        return self.hook_output(_skipped(hook), event) if event else None
+
+    def normalize_stdin(self, payload: str, event: str | None) -> str:
+        from brainkm.services.hooks import normalize_antigravity_stdin
+
+        try:
+            data = json.loads(payload)
+        except json.JSONDecodeError:
+            return payload
+        if not isinstance(data, dict):
+            return payload
+        return json.dumps(normalize_antigravity_stdin(data, event=event))
+
     kind: ClientKind = "antigravity"
 
     def hook_events(self) -> list[str]:
@@ -186,7 +254,9 @@ class AntigravityClientAdapter:
         return ".agents"
 
 
-class GenericClientAdapter:
+class GenericClientAdapter(_HookAdapter):
+    fail_soft = False
+
     kind: ClientKind = "generic"
 
     def hook_events(self) -> list[str]:
@@ -215,7 +285,7 @@ def get_client_adapter(kind: ClientKind | str) -> ClientAdapter:
         "antigravity": AntigravityClientAdapter(),
         "generic": GenericClientAdapter(),
     }
-    adapter = mapping.get(str(kind).lower())
+    adapter = mapping.get(str(kind).strip().lower())
     if adapter is None:
         msg = f"unknown client: {kind}"
         raise ValueError(msg)

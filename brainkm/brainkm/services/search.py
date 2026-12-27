@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import math
-import re
 import sqlite3
-from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +13,22 @@ from brainkm.models.brain_config import GraphConfig, RecallConfig, SemanticConfi
 from brainkm.models.schemas import ImpactSummary
 from brainkm.services.abstention import should_abstain_for_query
 from brainkm.services.intent import route_query
+from brainkm.services.retrieval.activation import EXPAND_RELATIONSHIPS as EXPAND_RELATIONSHIPS
+from brainkm.services.retrieval.activation import FLOW_RELATIONSHIPS as FLOW_RELATIONSHIPS
+from brainkm.services.retrieval.activation import _ActivationMeta
+from brainkm.services.retrieval.activation import bfs_activate as bfs_activate
+from brainkm.services.retrieval.activation import parse_relationships as parse_relationships
+from brainkm.services.retrieval.activation import ppr_activate as ppr_activate
+from brainkm.services.retrieval.activation import (
+    relationships_for_traverse as relationships_for_traverse,
+)
+from brainkm.services.retrieval.lexical import count_token_overlap as count_token_overlap
+from brainkm.services.retrieval.lexical import (
+    filter_fts_hits_by_overlap as filter_fts_hits_by_overlap,
+)
+from brainkm.services.retrieval.lexical import fts_search_nodes as fts_search_nodes
+from brainkm.services.retrieval.lexical import query_tokens as query_tokens
+from brainkm.services.retrieval.lexical import sanitize_fts_query as sanitize_fts_query
 from brainkm.services.semantic import reciprocal_rank_fusion, vector_search_nodes
 
 TYPE_MULTIPLIERS: dict[tuple[str, str | None], float] = {
@@ -40,191 +54,12 @@ TYPE_MULTIPLIERS: dict[tuple[str, str | None], float] = {
 
 DEFAULT_MULTIPLIER = 1.0
 
-# Structural edges for traverse (excludes noisy references / co_activated by default).
-FLOW_RELATIONSHIPS = frozenset(
-    {
-        "calls",
-        "imports",
-        "imports_from",
-        "defines",
-        "contains",
-        "method",
-        "uses",
-        "inherits",
-    }
-)
-
-# Default expand allowlist for recall PPR/BFS (typed nodal neighborhood).
-EXPAND_RELATIONSHIPS = frozenset(
-    {
-        "about_file",
-        "about_symbol",
-        "mentions_concept",
-        "implements_concept",
-        "supersedes",
-        "calls",
-        "imports",
-        "imports_from",
-        "defines",
-        "contains",
-        "method",
-        "uses",
-        "inherits",
-        "co_activated",
-        "spawned",
-        "distilled_from",
-        "relates_to",
-    }
-)
-
 UNRESOLVED_TRAVERSE_HINT = (
     "No graph node matched from_ref — pass an exact symbol or file path "
     "(e.g. handle_traverse or brainkm/tools/dispatch.py). "
     "If the graph looks stale, check brain_stats; sync refreshes automatically "
     "or run `brainkm graph sync`."
 )
-
-_FTS_TOKEN = re.compile(r"[\w.-]+", re.UNICODE)
-_TOKEN_BOUNDARY = re.compile(r"[\w.-]+", re.UNICODE)
-
-
-def query_tokens(query: str) -> list[str]:
-    """Lowercased word tokens from a user query."""
-    return [token.lower() for token in _TOKEN_BOUNDARY.findall(query)]
-
-
-def count_token_overlap(query_tokens_list: list[str], text: str) -> int:
-    """Count query tokens that appear in ``text`` (word boundary or substring for longer tokens)."""
-    if not query_tokens_list:
-        return 0
-    lower = text.lower()
-    hits = 0
-    for token in query_tokens_list:
-        if re.search(rf"\b{re.escape(token)}\b", lower):
-            hits += 1
-        elif len(token) >= 4 and token in lower:
-            hits += 1
-    return hits
-
-
-# In routing questions the caller delegates and the receiving layer dispatches.
-# Treat the verbs as one concept, never as two independent matches.
-_ROUTING_VERBS = frozenset(
-    {
-        "delegate",
-        "delegates",
-        "delegated",
-        "delegating",
-        "dispatch",
-        "dispatches",
-        "dispatched",
-        "dispatching",
-    }
-)
-
-
-def filter_fts_hits_by_overlap(
-    conn: sqlite3.Connection,
-    hits: list[tuple[str, float]],
-    query: str,
-    *,
-    min_overlap: int = 2,
-) -> list[tuple[str, float]]:
-    """Drop weak OR-FTS hits that share fewer than ``min_overlap`` query tokens."""
-    tokens = query_tokens(query)
-    if len(tokens) < min_overlap:
-        return hits
-    routing = not _ROUTING_VERBS.isdisjoint(tokens)
-    anchors = [t for t in tokens if t not in _ROUTING_VERBS] if routing else tokens
-    filtered: list[tuple[str, float]] = []
-    for node_id, score in hits:
-        row = conn.execute(
-            "SELECT title, content FROM nodes WHERE id = ? AND valid_until IS NULL",
-            (node_id,),
-        ).fetchone()
-        if row is None:
-            continue
-        text = f"{row[0] or ''} {row[1] or ''}"
-        overlap = count_token_overlap(anchors, text)
-        if routing and not _ROUTING_VERBS.isdisjoint(query_tokens(text)):
-            overlap += 1
-        if overlap >= min_overlap:
-            filtered.append((node_id, score))
-    return filtered
-
-
-def parse_relationships(relationship: str | None) -> frozenset[str] | None:
-    """Parse a single relationship or comma-separated list. ``*`` means no filter."""
-    if relationship is None:
-        return None
-    text = relationship.strip()
-    if not text:
-        return None
-    if text == "*":
-        return None
-    parts = frozenset(part.strip() for part in text.split(",") if part.strip())
-    return parts or None
-
-
-def relationships_for_traverse(relationship: str | None) -> frozenset[str] | None:
-    """Default to structural flow edges; ``*`` disables the filter."""
-    if relationship is None:
-        return FLOW_RELATIONSHIPS
-    return parse_relationships(relationship)
-
-
-def sanitize_fts_query(query: str) -> str:
-    """Normalize user text into a safe FTS5 MATCH expression."""
-    tokens = _FTS_TOKEN.findall(query)
-    if not tokens:
-        return '""'
-    return " OR ".join(f'"{token}"' for token in tokens[:20])
-
-
-def fts_search_nodes(
-    conn: sqlite3.Connection,
-    query: str,
-    *,
-    limit: int = 20,
-    exclude_kinds: frozenset[str] | None = None,
-) -> list[tuple[str, float]]:
-    """Return (node_id, bm25_score) pairs from nodes_fts.
-
-    SQLite FTS5 ``bm25()`` is more-negative-better; callers gate on magnitude.
-    """
-    match_query = sanitize_fts_query(query)
-    excluded = exclude_kinds or frozenset()
-    if excluded:
-        placeholders = ",".join("?" for _ in excluded)
-        rows = conn.execute(
-            f"""
-            SELECT n.id, bm25(nodes_fts) AS score
-            FROM nodes_fts
-            JOIN nodes n ON n.rowid = nodes_fts.rowid
-            WHERE nodes_fts MATCH ?
-              AND (n.valid_until IS NULL)
-              AND n.kind NOT IN ({placeholders})
-            ORDER BY score
-            LIMIT ?
-            """,
-            (match_query, *sorted(excluded), limit),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT n.id, bm25(nodes_fts) AS score
-            FROM nodes_fts
-            JOIN nodes n ON n.rowid = nodes_fts.rowid
-            WHERE nodes_fts MATCH ?
-              AND (n.valid_until IS NULL)
-            ORDER BY score
-            LIMIT ?
-            """,
-            (match_query, limit),
-        ).fetchall()
-    hits = [(row[0], float(row[1])) for row in rows]
-    return filter_fts_hits_by_overlap(conn, hits, query)
-
 
 # Concept stubs are indexing glue — exclude from recall/context_pack seeds.
 _RECALL_SEED_EXCLUDE_KINDS = frozenset({"concept"})
@@ -260,224 +95,10 @@ class TraversalResult:
     abstain_reason: str | None = None  # "unresolved" | "ambiguous" | None
 
 
-@dataclass
-class _ActivationMeta:
-    activation: float
-    depth: int
-    via: str | None = None
-    relationship: str | None = None
-
-
 def type_multiplier(kind: str, subtype: str | None) -> float:
     if (kind, subtype) in TYPE_MULTIPLIERS:
         return TYPE_MULTIPLIERS[(kind, subtype)]
     return TYPE_MULTIPLIERS.get((kind, None), DEFAULT_MULTIPLIER)
-
-
-def _neighbors_for_node(
-    conn: sqlite3.Connection,
-    node_id: str,
-    *,
-    min_weight: float,
-    relationships: frozenset[str] | None,
-    direction: Literal["out", "in", "both"],
-) -> list[tuple[str, float, str]]:
-    """Load edges for a single node (indexed lookups)."""
-    neighbors: list[tuple[str, float, str]] = []
-    rel_sql = ""
-    rel_params: tuple[object, ...] = ()
-    if relationships:
-        placeholders = ",".join("?" for _ in relationships)
-        rel_sql = f" AND relationship IN ({placeholders})"
-        rel_params = tuple(sorted(relationships))
-
-    if direction in ("out", "both"):
-        rows = conn.execute(
-            f"""
-            SELECT to_id, weight, relationship
-            FROM edges
-            WHERE from_id = ? AND weight >= ?{rel_sql}
-            ORDER BY weight DESC
-            """,
-            (node_id, min_weight, *rel_params),
-        ).fetchall()
-        neighbors.extend((row[0], float(row[1]), row[2]) for row in rows)
-    if direction in ("in", "both"):
-        rows = conn.execute(
-            f"""
-            SELECT from_id, weight, relationship
-            FROM edges
-            WHERE to_id = ? AND weight >= ?{rel_sql}
-            ORDER BY weight DESC
-            """,
-            (node_id, min_weight, *rel_params),
-        ).fetchall()
-        neighbors.extend((row[0], float(row[1]), row[2]) for row in rows)
-    return neighbors
-
-
-def bfs_activate(
-    conn: sqlite3.Connection,
-    seed_activations: dict[str, float],
-    *,
-    max_hops: int,
-    max_fanout_per_hop: int,
-    max_activation_nodes: int,
-    min_weight: float,
-    direction: Literal["out", "in", "both"] = "both",
-    relationship: str | None = None,
-    relationships: frozenset[str] | None = None,
-) -> tuple[dict[str, _ActivationMeta], int]:
-    """Weighted multi-hop BFS from seeded node activations using per-node edge queries."""
-    rels = relationships if relationships is not None else parse_relationships(relationship)
-    meta: dict[str, _ActivationMeta] = {
-        node_id: _ActivationMeta(activation=act, depth=0)
-        for node_id, act in seed_activations.items()
-    }
-    frontier: deque[tuple[str, int]] = deque((node_id, 0) for node_id in seed_activations)
-    max_depth_seen = 0
-
-    while frontier and len(meta) < max_activation_nodes:
-        node_id, depth = frontier.popleft()
-        max_depth_seen = max(max_depth_seen, depth)
-        if depth >= max_hops:
-            continue
-
-        neighbors = _neighbors_for_node(
-            conn,
-            node_id,
-            min_weight=min_weight,
-            relationships=rels,
-            direction=direction,
-        )
-        neighbors.sort(key=lambda item: item[1], reverse=True)
-        for neighbor_id, edge_weight, rel in neighbors[:max_fanout_per_hop]:
-            if len(meta) >= max_activation_nodes and neighbor_id not in meta:
-                break
-
-            parent_activation = meta[node_id].activation
-            propagated = parent_activation * edge_weight
-            existing = meta.get(neighbor_id)
-            if existing is not None and propagated <= existing.activation:
-                continue
-
-            meta[neighbor_id] = _ActivationMeta(
-                activation=propagated,
-                depth=depth + 1,
-                via=node_id,
-                relationship=rel,
-            )
-            frontier.append((neighbor_id, depth + 1))
-            max_depth_seen = max(max_depth_seen, depth + 1)
-
-    return meta, max_depth_seen
-
-
-def ppr_activate(
-    conn: sqlite3.Connection,
-    seed_activations: dict[str, float],
-    *,
-    damping: float = 0.85,
-    iterations: int = 8,
-    max_activation_nodes: int = 500,
-    min_weight: float = 0.3,
-    direction: Literal["out", "in", "both"] = "both",
-    relationship: str | None = None,
-    relationships: frozenset[str] | None = None,
-) -> tuple[dict[str, _ActivationMeta], int]:
-    """Personalized PageRank seeded from retrieval hits; uses edge weights (incl. co_activated)."""
-    if not seed_activations:
-        return {}, 0
-
-    rels = relationships if relationships is not None else parse_relationships(relationship)
-    seed_sum = sum(seed_activations.values()) or 1.0
-    personal: dict[str, float] = {k: v / seed_sum for k, v in seed_activations.items()}
-
-    # Build local subgraph via expansion from seeds.
-    candidate: set[str] = set(seed_activations)
-    frontier = list(seed_activations.keys())
-    hop = 0
-    while frontier and len(candidate) < max_activation_nodes and hop < 3:
-        hop += 1
-        nxt: list[str] = []
-        for node_id in frontier:
-            for neighbor_id, _, _ in _neighbors_for_node(
-                conn,
-                node_id,
-                min_weight=min_weight,
-                relationships=rels,
-                direction=direction,
-            ):
-                if neighbor_id not in candidate and len(candidate) < max_activation_nodes:
-                    candidate.add(neighbor_id)
-                    nxt.append(neighbor_id)
-        frontier = nxt
-
-    adjacency: dict[str, list[tuple[str, float, str]]] = {}
-    out_weight: dict[str, float] = defaultdict(float)
-    for node_id in candidate:
-        neighbors = _neighbors_for_node(
-            conn,
-            node_id,
-            min_weight=min_weight,
-            relationships=rels,
-            direction=direction,
-        )
-        # Prefer higher-weight edges; keep bounded fanout.
-        neighbors.sort(key=lambda item: item[1], reverse=True)
-        neighbors = neighbors[:50]
-        adjacency[node_id] = neighbors
-        for neighbor_id, weight, _ in neighbors:
-            if neighbor_id in candidate:
-                out_weight[node_id] += weight
-
-    scores = {node_id: personal.get(node_id, 0.0) for node_id in candidate}
-    for _ in range(iterations):
-        new_scores = {
-            node_id: (1.0 - damping) * personal.get(node_id, 0.0) for node_id in candidate
-        }
-        for node_id, neighbors in adjacency.items():
-            mass = scores.get(node_id, 0.0)
-            total_w = out_weight.get(node_id, 0.0)
-            if total_w <= 0.0:
-                # Dangling: redistribute to personalization.
-                for seed_id, p_mass in personal.items():
-                    new_scores[seed_id] = new_scores.get(seed_id, 0.0) + damping * mass * p_mass
-                continue
-            for neighbor_id, weight, _ in neighbors:
-                if neighbor_id not in candidate:
-                    continue
-                new_scores[neighbor_id] = new_scores.get(neighbor_id, 0.0) + (
-                    damping * mass * (weight / total_w)
-                )
-        scores = new_scores
-
-    # via/relationship: strongest incoming from a seed when available.
-    via_map: dict[str, tuple[str | None, str | None]] = {s: (None, None) for s in seed_activations}
-    for node_id in candidate:
-        if node_id in via_map:
-            continue
-        best: tuple[float, str, str] | None = None
-        for other_id in seed_activations:
-            for neighbor_id, weight, rel in adjacency.get(other_id, []):
-                if neighbor_id == node_id and (best is None or weight > best[0]):
-                    best = (weight, other_id, rel)
-        if best is not None:
-            via_map[node_id] = (best[1], best[2])
-        else:
-            via_map[node_id] = (None, None)
-
-    meta = {
-        node_id: _ActivationMeta(
-            activation=max(0.0, act),
-            depth=0 if node_id in seed_activations else 1,
-            via=via_map.get(node_id, (None, None))[0],
-            relationship=via_map.get(node_id, (None, None))[1],
-        )
-        for node_id, act in scores.items()
-        if act > 1e-9
-    }
-    return meta, hop
 
 
 def _decay_multiplier(
@@ -928,9 +549,7 @@ def resolve_traverse_ref(conn: sqlite3.Connection, ref: str) -> TraverseRefResol
     if len(exact_title) > 1:
         # Prefer code nodes on exact title collision.
         code_exact = [
-            (nid, sc)
-            for nid, sc in exact_title
-            if (_row(nid) and _row(nid)["kind"] == "code")
+            (nid, sc) for nid, sc in exact_title if (_row(nid) and _row(nid)["kind"] == "code")
         ]
         if len(code_exact) == 1:
             return TraverseRefResolution(resolved_id=code_exact[0][0])
@@ -1012,9 +631,7 @@ def traverse(
                 resolved_id=start_id,
                 abstained=True,
                 abstain_reason=(
-                    (target.abstain_reason or "unresolved")
-                    if target_id is None
-                    else "unresolved"
+                    (target.abstain_reason or "unresolved") if target_id is None else "unresolved"
                 ),
                 candidates=list(target.candidates) if target_id is None else [],
                 hint=(

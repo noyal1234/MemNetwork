@@ -9,14 +9,18 @@ from pathlib import Path
 from brainkm.adapters.distill import distill_rounds_with_timeout, get_distill_adapter
 from brainkm.adapters.redaction import RedactionBlockedError
 from brainkm.adapters.transcript_v1 import parse_transcript_text
+from brainkm.db.capture_repository import is_session_ingested as is_session_ingested
+from brainkm.db.capture_repository import known_chunks, persist_message_chunks
+from brainkm.db.capture_repository import mark_session_ingested as _mark_session_ingested
 from brainkm.db.connection import connect
 from brainkm.db.migrate import migrate
 from brainkm.db.paths import brain_db_path
 from brainkm.logging_config import get_logger
 from brainkm.models.brain_config import BrainConfig
-from brainkm.models.distill import CaptureResult
+from brainkm.models.distill import CaptureResult, DistilledNeuron, ParsedTranscript, StoredChunk
+from brainkm.models.neuron import NeuronRecord
+from brainkm.services.audit import utc_now_iso
 from brainkm.services.chunks import (
-    persist_message_chunks,
     prepare_distill_rounds,
     prepare_message_chunks,
     reuse_legacy_chunks,
@@ -33,14 +37,6 @@ def transcript_fingerprint(raw_bytes: bytes) -> str:
     return hashlib.sha256(raw_bytes).hexdigest()
 
 
-def is_session_ingested(conn: sqlite3.Connection, fingerprint: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM ingested_sessions WHERE fingerprint = ?",
-        (fingerprint,),
-    ).fetchone()
-    return row is not None
-
-
 def mark_session_ingested(
     conn: sqlite3.Connection,
     *,
@@ -49,22 +45,144 @@ def mark_session_ingested(
     distill_mode: str,
     neuron_count: int,
 ) -> None:
-    from brainkm.services.audit import utc_now_iso
-
-    conn.execute(
-        """
-        INSERT INTO ingested_sessions (
-          session_id, fingerprint, distill_mode, neuron_count, ingested_at
-        )
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(session_id) DO UPDATE SET
-          fingerprint = excluded.fingerprint,
-          distill_mode = excluded.distill_mode,
-          neuron_count = excluded.neuron_count,
-          ingested_at = excluded.ingested_at
-        """,
-        (session_id, fingerprint, distill_mode, neuron_count, utc_now_iso()),
+    _mark_session_ingested(
+        conn,
+        session_id=session_id,
+        fingerprint=fingerprint,
+        distill_mode=distill_mode,
+        neuron_count=neuron_count,
+        ingested_at=utc_now_iso(),
     )
+
+
+def _prepare_and_distill(
+    conn: sqlite3.Connection,
+    parsed: ParsedTranscript,
+    cfg: BrainConfig,
+    *,
+    skip_duplicate: bool,
+    review_project_dir: Path | None,
+    distill_timeout_seconds: int | None,
+) -> tuple[list[StoredChunk], set[str], list[DistilledNeuron], str]:
+    """Build provider input from sanitized messages before acquiring the writer lock."""
+    stored_chunks = prepare_message_chunks(parsed)
+    reuse_legacy_chunks(conn, stored_chunks)
+    # Reuse accepted messages when processing a growing session. A newly
+    # appended answer still needs the earlier question from the same turn.
+    known_ids = (
+        known_chunks(conn, parsed.session_id, cfg.capture.distill_mode) if skip_duplicate else set()
+    )
+    rounds, round_chunk_ids = prepare_distill_rounds(parsed, stored_chunks, known_ids)
+
+    adapter = get_distill_adapter(
+        cfg,
+        conn=conn,
+        project_dir=review_project_dir,
+        session_id=parsed.session_id,
+    )
+    distilled, distill_mode = distill_rounds_with_timeout(
+        adapter,
+        rounds,
+        round_chunk_ids=round_chunk_ids,
+        max_total=cfg.capture.max_auto_neurons_per_session,
+        timeout_seconds=distill_timeout_seconds,
+        config=cfg,
+    )
+    return stored_chunks, known_ids, distilled, distill_mode
+
+
+def _store_memories(
+    conn: sqlite3.Connection,
+    cfg: BrainConfig,
+    session_id: str,
+    distilled: list[DistilledNeuron],
+    distill_mode: str,
+    allowed_subtypes: set[str] | None,
+    review_project_dir: Path | None,
+) -> list[NeuronRecord]:
+    distilled = filter_distilled(
+        distilled,
+        max_count=cfg.capture.max_auto_neurons_per_session,
+        seen_fingerprints=existing_neuron_fingerprints(conn, session_id=session_id),
+    )
+
+    records: list[NeuronRecord] = []
+    for item in distilled:
+        if allowed_subtypes is not None and item.subtype not in allowed_subtypes:
+            continue
+        if not item.is_atomic():
+            continue
+        try:
+            record, _ = write_indexed_memory(
+                conn,
+                config=cfg,
+                title=item.title,
+                content=item.body,
+                kind="memory",
+                subtype=item.subtype,
+                tags=item.tags,
+                source=f"capture:{distill_mode}",
+                session_id=session_id,
+                confidence=item.confidence,
+                compress=cfg.compression.write_time and item.subtype not in {"decision", "rule"},
+                chunk_ids=item.chunk_ids,
+            )
+        except RedactionBlockedError as exc:
+            logger.warning("Skipped distilled neuron blocked by redaction: %s", exc)
+            continue
+
+        if item.confidence < cfg.learning.auto_capture_confidence:
+            enqueue_for_review(conn, record.id, project_dir=review_project_dir)
+        records.append(record)
+    return records
+
+
+def _store_episode(
+    conn: sqlite3.Connection,
+    session_id: str,
+    records: list[NeuronRecord],
+    distill_mode: str,
+) -> None:
+    from brainkm.services.lifecycle import create_episode_neuron, insert_distilled_from_edge
+
+    titles = [record.title for record in records[:8]]
+    episode = create_episode_neuron(
+        conn,
+        session_id=session_id,
+        title=f"Episode: session {session_id[:12]}",
+        content=(
+            f"Captured {len(records)} neurons via {distill_mode}.\n"
+            + "\n".join(f"- {t}" for t in titles)
+        ),
+        source=f"capture_episode:{distill_mode}",
+        confidence=0.55,
+    )
+    for record in records[:12]:
+        insert_distilled_from_edge(conn, from_id=episode.id, to_id=record.id)
+
+
+def _maintain_session(
+    conn: sqlite3.Connection,
+    cfg: BrainConfig,
+    session_id: str,
+    review_project_dir: Path | None,
+) -> None:
+    if cfg.capture.auto_hygiene:
+        from brainkm.services.hygiene import purge_noisy_neurons
+
+        purge_noisy_neurons(conn, dry_run=False, limit=100)
+    if cfg.git.enabled and cfg.git.link_on_capture:
+        from brainkm.services.team import stamp_git_on_recent
+
+        stamp_git_on_recent(
+            conn,
+            project_dir=review_project_dir,
+            session_id=session_id,
+        )
+    if cfg.decay.consolidate_on_session_end:
+        from brainkm.services.consolidate import consolidate_neurons
+
+        consolidate_neurons(conn, dry_run=False, limit=50)
 
 
 def capture_transcript_file(
@@ -123,101 +241,31 @@ def capture_transcript_file(
         if skip_duplicate and is_session_ingested(conn, fingerprint):
             return duplicate_result()
 
-        stored_chunks = prepare_message_chunks(parsed)
-        reuse_legacy_chunks(conn, stored_chunks)
-        # Reuse accepted messages when processing a growing session. A newly
-        # appended answer still needs the earlier question from the same turn.
-        known_ids = set()
-        if skip_duplicate:
-            known_ids = {
-                row[0]
-                for row in conn.execute(
-                    """SELECT c.id FROM session_chunks c
-                       JOIN ingested_sessions s ON s.session_id = c.session_id
-                       WHERE c.session_id = ? AND s.distill_mode = ?""",
-                    (parsed.session_id, cfg.capture.distill_mode),
-                )
-            }
-        rounds, round_chunk_ids = prepare_distill_rounds(parsed, stored_chunks, known_ids)
-
-        adapter = get_distill_adapter(
+        stored_chunks, known_ids, distilled, distill_mode = _prepare_and_distill(
+            conn,
+            parsed,
             cfg,
-            conn=conn,
-            project_dir=review_project_dir,
-            session_id=parsed.session_id,
-        )
-        distilled, distill_mode = distill_rounds_with_timeout(
-            adapter,
-            rounds,
-            round_chunk_ids=round_chunk_ids,
-            max_total=cfg.capture.max_auto_neurons_per_session,
-            timeout_seconds=distill_timeout_seconds,
-            config=cfg,
+            skip_duplicate=skip_duplicate,
+            review_project_dir=review_project_dir,
+            distill_timeout_seconds=distill_timeout_seconds,
         )
         # Another process may have finished the same session during distillation.
         conn.execute("BEGIN IMMEDIATE")
         if skip_duplicate and is_session_ingested(conn, fingerprint):
             return duplicate_result()
         persist_message_chunks(conn, [c for c in stored_chunks if c.id not in known_ids])
-        distilled = filter_distilled(
+        records = _store_memories(
+            conn,
+            cfg,
+            parsed.session_id,
             distilled,
-            max_count=cfg.capture.max_auto_neurons_per_session,
-            seen_fingerprints=existing_neuron_fingerprints(conn, session_id=parsed.session_id),
+            distill_mode,
+            allowed_subtypes,
+            review_project_dir,
         )
-
-        neuron_count = 0
-        neuron_ids: list[str] = []
-        for item in distilled:
-            if allowed_subtypes is not None and item.subtype not in allowed_subtypes:
-                continue
-            if not item.is_atomic():
-                continue
-            try:
-                record, _ = write_indexed_memory(
-                    conn,
-                    config=cfg,
-                    title=item.title,
-                    content=item.body,
-                    kind="memory",
-                    subtype=item.subtype,
-                    tags=item.tags,
-                    source=f"capture:{distill_mode}",
-                    session_id=parsed.session_id,
-                    confidence=item.confidence,
-                    chunk_ids=item.chunk_ids,
-                )
-            except RedactionBlockedError as exc:
-                logger.warning("Skipped distilled neuron blocked by redaction: %s", exc)
-                continue
-
-            if item.confidence < cfg.learning.auto_capture_confidence:
-                enqueue_for_review(conn, record.id, project_dir=review_project_dir)
-            neuron_ids.append(record.id)
-            neuron_count += 1
-
-        # Episodic digest for the session (one short "what happened" neuron).
-        if neuron_count > 0:
-            from brainkm.services.lifecycle import create_episode_neuron, insert_distilled_from_edge
-
-            titles = []
-            for nid in neuron_ids[:8]:
-                row = conn.execute("SELECT title FROM nodes WHERE id = ?", (nid,)).fetchone()
-                if row:
-                    titles.append(row[0])
-            episode = create_episode_neuron(
-                conn,
-                session_id=parsed.session_id,
-                title=f"Episode: session {parsed.session_id[:12]}",
-                content=(
-                    f"Captured {neuron_count} neurons via {distill_mode}.\n"
-                    + "\n".join(f"- {t}" for t in titles)
-                ),
-                source=f"capture_episode:{distill_mode}",
-                confidence=0.55,
-            )
-            for nid in neuron_ids[:12]:
-                insert_distilled_from_edge(conn, from_id=episode.id, to_id=nid)
-
+        neuron_count = len(records)
+        if records:
+            _store_episode(conn, parsed.session_id, records, distill_mode)
         mark_session_ingested(
             conn,
             session_id=parsed.session_id,
@@ -225,22 +273,8 @@ def capture_transcript_file(
             distill_mode=distill_mode,
             neuron_count=neuron_count,
         )
-        if cfg.capture.auto_hygiene and neuron_count > 0:
-            from brainkm.services.hygiene import purge_noisy_neurons
-
-            purge_noisy_neurons(conn, dry_run=False, limit=100)
-        if cfg.git.enabled and cfg.git.link_on_capture and neuron_count > 0:
-            from brainkm.services.team import stamp_git_on_recent
-
-            stamp_git_on_recent(
-                conn,
-                project_dir=review_project_dir,
-                session_id=parsed.session_id,
-            )
-        if cfg.decay.consolidate_on_session_end and neuron_count > 0:
-            from brainkm.services.consolidate import consolidate_neurons
-
-            consolidate_neurons(conn, dry_run=False, limit=50)
+        if records:
+            _maintain_session(conn, cfg, parsed.session_id, review_project_dir)
         conn.commit()
 
         logger.info(

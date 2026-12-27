@@ -5,7 +5,8 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from brainkm.services.memory import new_ulid, remember_neuron
+from brainkm.services.memory import new_ulid
+from brainkm.services.memory_writer import write_memory
 
 
 @dataclass(frozen=True)
@@ -43,8 +44,9 @@ def register_tool_node(
         msg = f"tool node cap reached ({max_tools})"
         raise ValueError(msg)
 
-    record = remember_neuron(
+    record, _ = write_memory(
         conn,
+        index_links=False,
         title=name,
         content=description,
         kind="tool",

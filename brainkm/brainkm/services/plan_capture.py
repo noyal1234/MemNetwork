@@ -9,7 +9,8 @@ from brainkm.adapters.plans import discover_plan_files, distill_plan_file
 from brainkm.adapters.redaction import RedactionBlockedError
 from brainkm.logging_config import get_logger
 from brainkm.models.brain_config import BrainConfig
-from brainkm.services.memory import new_ulid, remember_neuron
+from brainkm.services.memory import new_ulid
+from brainkm.services.memory_writer import write_memory
 from brainkm.services.quality import passes_quality_gate
 
 logger = get_logger("services.plan_capture")
@@ -32,8 +33,10 @@ def capture_plan_files(
             if not passes_quality_gate(item):
                 continue
             try:
-                remember_neuron(
+                write_memory(
                     conn,
+                    config=config,
+                    compress=False,
                     title=item.title,
                     content=item.body,
                     kind="memory",

@@ -127,7 +127,7 @@
       "id": "et_fact_ir_metrics",
       "title": "IR metrics module",
       "subtype": "fact",
-      "content": "brainkm.services.ir_metrics provides recall_at_k, precision_at_k, mrr, ndcg_at_k, recall_at_budget, pack_noise_rate for benches."
+      "content": "brainkm.bench.ir_metrics provides recall_at_k, precision_at_k, mrr, ndcg_at_k, recall_at_budget, pack_noise_rate for benches."
     },
     {
       "id": "et_fact_write_queue",
@@ -168,8 +168,8 @@
       "title": "bench_runner suite registry",
       "subtype": "context",
       "kind": "code",
-      "content": "services/bench_runner.py maps suite names (cma, longmemeval, staleness, scale, cost, …) to run_*_suite callables.",
-      "path": "brainkm/brainkm/services/bench_runner.py"
+      "content": "bench/bench_runner.py maps suite names (cma, longmemeval, staleness, scale, cost, …) to run_*_suite callables.",
+      "path": "brainkm/brainkm/bench/bench_runner.py"
     },
     {
       "id": "et_code_brain_config",
@@ -200,16 +200,16 @@
       "title": "ir_metrics functions",
       "subtype": "context",
       "kind": "code",
-      "content": "services/ir_metrics.py — recall_at_budget and pack_noise_rate score gold-in-pack under the token cap.",
-      "path": "brainkm/brainkm/services/ir_metrics.py"
+      "content": "bench/ir_metrics.py — recall_at_budget and pack_noise_rate score gold-in-pack under the token cap.",
+      "path": "brainkm/brainkm/bench/ir_metrics.py"
     },
     {
       "id": "et_code_longmemeval",
       "title": "longmemeval_bench dual-grain",
       "subtype": "context",
       "kind": "code",
-      "content": "services/longmemeval_bench.py indexes haystacks as fts-blob by default; --chunked for legacy; --semantic for hybrid-dual-grain.",
-      "path": "brainkm/brainkm/services/longmemeval_bench.py"
+      "content": "bench/longmemeval_bench.py indexes haystacks as fts-blob by default; --chunked for legacy; --semantic for hybrid-dual-grain.",
+      "path": "brainkm/brainkm/bench/longmemeval_bench.py"
     }
   ],
   "seed_edges": [
@@ -361,21 +361,21 @@
     {
       "id": "c_ir_metrics_export",
       "class": "change",
-      "prompt": "In brainkm/brainkm/services/ir_metrics.py, ensure both `recall_at_budget` and `pack_noise_rate` are defined and documented. If missing, add them. Do not change unrelated files. Keep the 1500-token pack contract in mind.",
+      "prompt": "In brainkm/brainkm/bench/ir_metrics.py, ensure both `recall_at_budget` and `pack_noise_rate` are defined and documented. If missing, add them. Do not change unrelated files. Keep the 1500-token pack contract in mind.",
       "max_turns": 3,
       "grade": {
         "type": "checker",
-        "command": "rg -n '^def recall_at_budget' brainkm/brainkm/services/ir_metrics.py && rg -n '^def pack_noise_rate' brainkm/brainkm/services/ir_metrics.py"
+        "command": "rg -n '^def recall_at_budget' brainkm/brainkm/bench/ir_metrics.py && rg -n '^def pack_noise_rate' brainkm/brainkm/bench/ir_metrics.py"
       }
     },
     {
       "id": "c_bench_runner_staleness",
       "class": "change",
-      "prompt": "Confirm that the staleness suite is registered in brainkm/brainkm/services/bench_runner.py. If missing, register it following the existing pattern for other suites. Minimal change only.",
+      "prompt": "Confirm that the staleness suite is registered in brainkm/brainkm/bench/bench_runner.py. If missing, register it following the existing pattern for other suites. Minimal change only.",
       "max_turns": 3,
       "grade": {
         "type": "checker",
-        "command": "rg -n 'staleness' brainkm/brainkm/services/bench_runner.py"
+        "command": "rg -n 'staleness' brainkm/brainkm/bench/bench_runner.py"
       }
     },
     {
@@ -415,7 +415,7 @@
       "max_turns": 3,
       "grade": {
         "type": "checker",
-        "command": "rg -n 'chunked' brainkm/brainkm/services/longmemeval_bench.py"
+        "command": "rg -n 'chunked' brainkm/brainkm/bench/longmemeval_bench.py"
       }
     },
     {

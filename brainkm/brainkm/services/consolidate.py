@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 from brainkm.adapters.embeddings import cosine_similarity, get_embedder
 from brainkm.models.brain_config import BrainConfig
 from brainkm.services.compress import compress_body
-from brainkm.services.memory import forget_neuron, remember_neuron, supersede_neuron
+from brainkm.services.memory import forget_neuron, supersede_neuron
+from brainkm.services.memory_writer import write_memory
 from brainkm.services.quality import passes_stored_neuron_gate
 
 
@@ -122,8 +123,9 @@ def consolidate_neurons(
             archived += len(cluster)
             continue
         keep_id = cluster[0][0]
-        new_record = remember_neuron(
+        new_record, _ = write_memory(
             conn,
+            index_links=False,
             title=title,
             content=body,
             subtype=subtype,
@@ -164,7 +166,6 @@ def consolidate_concept_clusters_llm(
 
     from brainkm.adapters.distill import get_distill_adapter
     from brainkm.models.distill import TranscriptMessage, TranscriptRound
-    from brainkm.services.neuron_index import index_neuron_links
 
     rows = conn.execute(
         """
@@ -253,13 +254,14 @@ def consolidate_concept_clusters_llm(
         if distilled:
             item = distilled[0]
             tags = list(item.tags or [])
-            new_record = remember_neuron(
+            new_record, _ = write_memory(
                 conn,
                 title=item.title,
                 content=item.body,
                 subtype=item.subtype,
                 tags=tags,
                 source="consolidate:llm",
+                config=config,
                 confidence=item.confidence,
                 compress=True,
             )
@@ -271,23 +273,17 @@ def consolidate_concept_clusters_llm(
             )
             if not passes_stored_neuron_gate(title=title, content=combined):
                 continue
-            new_record = remember_neuron(
+            new_record, _ = write_memory(
                 conn,
                 title=title,
                 content=combined,
                 subtype=unique[0][3] or "fact",
                 source="consolidate:llm_fallback",
+                config=config,
+                compress=False,
                 confidence=0.7,
             )
         new_ids.append(new_record.id)
-        index_neuron_links(
-            conn,
-            new_record.id,
-            title=new_record.title,
-            content=new_record.content,
-            tags=tags,
-            kind="memory",
-        )
         reasoning = f"Consolidated {len(unique)} concept-linked memories"
         for old_id, *_ in unique:
             try:

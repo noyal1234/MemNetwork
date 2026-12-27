@@ -12,7 +12,8 @@ from brainkm.db.connection import connect
 from brainkm.db.migrate import migrate
 from brainkm.db.paths import brain_db_path
 from brainkm.logging_config import get_logger
-from brainkm.services.memory import new_ulid, remember_neuron, supersede_neuron
+from brainkm.services.memory import new_ulid, supersede_neuron
+from brainkm.services.memory_writer import write_memory
 
 logger = get_logger("services.import_merge")
 
@@ -43,8 +44,9 @@ def _remember_import_neuron(
     for tag in extra_tags or []:
         if tag not in tags:
             tags.append(tag)
-    return remember_neuron(
+    record, _ = write_memory(
         conn,
+        index_links=False,
         title=title,
         content=content,
         kind=str(item.get("kind", "memory")),
@@ -54,6 +56,7 @@ def _remember_import_neuron(
         source="import:merge",
         tags=tags,
     )
+    return record
 
 
 def import_neurons_merge(

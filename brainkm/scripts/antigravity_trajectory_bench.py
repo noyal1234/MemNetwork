@@ -46,7 +46,7 @@ from brainkm.db.connection import connect  # noqa: E402
 from brainkm.db.paths import brain_db_path  # noqa: E402
 from brainkm.services.config_loader import load_brain_config  # noqa: E402
 from brainkm.services.context_pack import compile_context_pack  # noqa: E402
-from brainkm.services.endtask_bench import gemini_chat, groq_chat  # noqa: E402
+from brainkm.bench.endtask_bench import gemini_chat, groq_chat  # noqa: E402
 from brainkm.services.memory import token_count  # noqa: E402
 
 ANTIGRAVITY_SCENARIOS = [

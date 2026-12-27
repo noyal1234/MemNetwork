@@ -16,7 +16,8 @@ from shlex import quote
 
 from brainkm.logging_config import get_logger
 from brainkm.services.audit import utc_now_iso
-from brainkm.services.memory import create_neuron, new_ulid
+from brainkm.services.memory import new_ulid
+from brainkm.services.memory_writer import write_memory
 from brainkm.services.team import current_git_metadata
 
 logger = get_logger("services.git_note")
@@ -320,6 +321,10 @@ def note_commit(
         file_preview += f" (+{len(files) - MAX_FILES_IN_CONTENT} more)"
     content = f"files ({len(files)}): {file_preview}"
 
+    from brainkm.adapters.redaction import require_clean
+
+    clean = require_clean(subject[:240], content, source="git_note")
+    subject, content = clean.title, clean.content
     existing_id = _find_commit_node(conn, sha)
     created = existing_id is None
     if existing_id:
@@ -335,8 +340,9 @@ def note_commit(
             (subject[:240], content, branch, resolved_session, now, commit_id),
         )
     else:
-        record = create_neuron(
+        record, _ = write_memory(
             conn,
+            index_links=False,
             title=subject[:240],
             content=content,
             kind=COMMIT_KIND,

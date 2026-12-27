@@ -9,9 +9,11 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from brainkm.db.transactions import atomic_write
 from brainkm.logging_config import get_logger
 from brainkm.models.brain_config import BrainConfig
-from brainkm.services.memory import forget_neuron, remember_neuron, token_count
+from brainkm.services.memory import forget_neuron, token_count
+from brainkm.services.memory_writer import write_memory
 from brainkm.services.quality import passes_stored_neuron_gate
 from brainkm.services.review import enqueue_for_review
 
@@ -197,8 +199,9 @@ def record_observation(
         tags.append(FAILED_TAG)
     confidence = 0.35 if failed else 0.25
     try:
-        record = remember_neuron(
+        record, _ = write_memory(
             conn,
+            index_links=False,
             title=title[:200],
             content=body,
             subtype=OBSERVATION_SUBTYPE,
@@ -252,6 +255,7 @@ def list_session_observations(
             FROM nodes
             WHERE kind = 'memory'
               AND subtype = ?
+              AND source IS NOT 'observe_promote'
               AND valid_until IS NULL
               AND session_id = ?
             ORDER BY created_at ASC
@@ -270,9 +274,6 @@ def promote_session_observations(
 ) -> PromoteResult:
     """Promote observations into decision/error neurons; archive raw rows."""
     from pathlib import Path
-
-    from brainkm.services.lifecycle import insert_distilled_from_edge
-    from brainkm.services.neuron_index import index_neuron_links
 
     rows = list_session_observations(conn, session_id)
     promoted = 0
@@ -302,34 +303,35 @@ def promote_session_observations(
         new_title = title.replace("FAIL: ", "").replace("tool: ", "", 1)
         new_title = f"Error: {new_title}" if failed else f"Observed: {new_title}"
         try:
-            record = remember_neuron(
-                conn,
-                title=new_title[:200],
-                content=content,
-                subtype=subtype,
-                confidence=conf,
-                source="observe_promote",
-                session_id=session_id,
-                path=obs_path,
-                compress=True,
-                max_body_tokens=config.compression.max_body_tokens,
-            )
-            insert_distilled_from_edge(conn, from_id=record.id, to_id=row["id"])
-            index_neuron_links(
-                conn,
-                record.id,
-                title=record.title,
-                content=record.content,
-                tags=tags,
-                kind="memory",
-            )
-            promoted += 1
-            if conf < config.learning.auto_capture_confidence:
-                enqueue_for_review(conn, record.id, project_dir=root)
-                review_queued += 1
+            with atomic_write(conn):
+                if not conn.execute(
+                    "SELECT 1 FROM nodes WHERE id=? AND valid_until IS NULL", (row["id"],)
+                ).fetchone():
+                    continue
+                record, _ = write_memory(
+                    conn,
+                    title=new_title[:200],
+                    content=content,
+                    subtype=subtype,
+                    confidence=conf,
+                    source="observe_promote",
+                    config=config,
+                    tags=tags,
+                    derived_from=row["id"],
+                    session_id=session_id,
+                    path=obs_path,
+                    compress=True,
+                    max_body_tokens=config.compression.max_body_tokens,
+                )
+                forget_neuron(conn, row["id"], reason="observe_promote: archived raw observation")
+                needs_review = conf < config.learning.auto_capture_confidence
+                if needs_review:
+                    enqueue_for_review(conn, record.id, project_dir=root)
         except Exception as exc:
             logger.warning("observe promote failed id=%s: %s", row["id"], exc)
-        forget_neuron(conn, row["id"], reason="observe_promote: archived raw observation")
+            continue
+        promoted += 1
+        review_queued += int(needs_review)
         archived += 1
     return PromoteResult(
         scanned=len(rows),

@@ -17,10 +17,11 @@ from brainkm.models.brain_config import BrainConfig
 from brainkm.models.distill import DistilledNeuron, StoredChunk
 from brainkm.models.handover import HandoverResult, PreCompactHookPayload
 from brainkm.services.capture import capture_transcript_file
-from brainkm.services.chunks import link_chunk_sources, prepare_message_chunks, reuse_legacy_chunks
+from brainkm.services.chunks import prepare_message_chunks, reuse_legacy_chunks
 from brainkm.services.compress import compress_body
 from brainkm.services.config_loader import load_brain_config
-from brainkm.services.memory import new_ulid, remember_neuron
+from brainkm.services.memory import new_ulid
+from brainkm.services.memory_writer import write_memory
 
 logger = get_logger("services.handover")
 
@@ -143,14 +144,16 @@ def _maybe_add_context_neuron(
     ).fetchone():
         return 0
     try:
-        record = remember_neuron(
+        write_memory(
             conn,
+            index_links=False,
             title=context.title,
             content=body,
             kind="memory",
             subtype="context",
             tags=context.tags,
             source="handover:context",
+            chunk_ids=context.chunk_ids,
             session_id=parsed.session_id,
             node_id=new_ulid(),
         )
@@ -158,7 +161,6 @@ def _maybe_add_context_neuron(
         logger.warning("Skipped context neuron blocked by redaction: %s", exc)
         return 0
 
-    link_chunk_sources(conn, chunk_ids=context.chunk_ids, neuron_id=record.id)
     return 1
 
 

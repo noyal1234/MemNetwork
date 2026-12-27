@@ -260,8 +260,8 @@ class ActionsScreen(Screen):
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_bench(self, suite: str) -> dict[str, Any]:
+        from brainkm.bench.bench_runner import format_suite_result, run_bench_suite
         from brainkm.db.paths import brain_db_path
-        from brainkm.services.bench_runner import format_suite_result, run_bench_suite
 
         db_path = brain_db_path(self._project_dir)
         try:

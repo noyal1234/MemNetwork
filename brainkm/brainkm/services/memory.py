@@ -11,6 +11,9 @@ from typing import Any
 import ulid
 
 from brainkm.adapters.redaction import require_clean
+from brainkm.db.neuron_repository import active_nodes, insert_neuron
+from brainkm.db.neuron_repository import get_node as get_node
+from brainkm.models.neuron import NeuronRecord as NeuronRecord
 from brainkm.services.audit import append_event, utc_now_iso
 
 
@@ -31,18 +34,6 @@ def token_count(text: str) -> int:
 
 
 @dataclass(frozen=True)
-class NeuronRecord:
-    id: str
-    kind: str
-    subtype: str | None
-    title: str
-    content: str | None
-    valid_from: str
-    valid_until: str | None
-    session_id: str | None
-
-
-@dataclass(frozen=True)
 class NeuronContext:
     subtype: str | None
     title: str
@@ -51,31 +42,6 @@ class NeuronContext:
 
 def new_ulid() -> str:
     return str(ulid.new())
-
-
-def _row_to_record(row: sqlite3.Row) -> NeuronRecord:
-    return NeuronRecord(
-        id=row["id"],
-        kind=row["kind"],
-        subtype=row["subtype"],
-        title=row["title"],
-        content=row["content"],
-        valid_from=row["valid_from"],
-        valid_until=row["valid_until"],
-        session_id=row["session_id"],
-    )
-
-
-def get_node(conn: sqlite3.Connection, node_id: str) -> NeuronRecord | None:
-    row = conn.execute(
-        """
-        SELECT id, kind, subtype, title, content, valid_from, valid_until, session_id
-        FROM nodes
-        WHERE id = ?
-        """,
-        (node_id,),
-    ).fetchone()
-    return _row_to_record(row) if row else None
 
 
 def create_neuron(
@@ -104,31 +70,21 @@ def create_neuron(
     body = content or ""
     tokens = token_count(f"{title}\n{body}")
 
-    conn.execute(
-        """
-        INSERT INTO nodes (
-          id, kind, subtype, title, content, path, tags, source,
-          confidence, token_count, valid_from, ingested_at, session_id,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            neuron_id,
-            kind,
-            subtype,
-            title,
-            body,
-            path,
-            tags_json,
-            source,
-            confidence,
-            tokens,
-            effective_valid_from,
-            now,
-            session_id,
-            now,
-            now,
-        ),
+    insert_neuron(
+        conn,
+        neuron_id=neuron_id,
+        kind=kind,
+        subtype=subtype,
+        title=title,
+        body=body,
+        path=path,
+        tags_json=tags_json,
+        source=source,
+        confidence=confidence,
+        tokens=tokens,
+        effective_valid_from=effective_valid_from,
+        now=now,
+        session_id=session_id,
     )
 
     append_event(
@@ -282,8 +238,11 @@ def supersede_neuron(
         if title is None:
             msg = "title required when creating replacement neuron"
             raise ValueError(msg)
-        new_record = remember_neuron(
+        from brainkm.services.memory_writer import write_memory
+
+        new_record, _ = write_memory(
             conn,
+            index_links=False,
             title=title,
             content=content,
             kind=kind,
@@ -432,21 +391,4 @@ def list_active_nodes(
 ) -> list[NeuronRecord]:
     """Return neurons valid at `valid_at` (default: now)."""
     at = valid_at or utc_now_iso()
-    params: list[Any] = [at, at]
-    kind_clause = ""
-    if kind is not None:
-        kind_clause = "AND kind = ?"
-        params.append(kind)
-
-    rows = conn.execute(
-        f"""
-        SELECT id, kind, subtype, title, content, valid_from, valid_until, session_id
-        FROM nodes
-        WHERE valid_from <= ?
-          AND (valid_until IS NULL OR valid_until > ?)
-          {kind_clause}
-        ORDER BY created_at ASC
-        """,
-        params,
-    ).fetchall()
-    return [_row_to_record(row) for row in rows]
+    return active_nodes(conn, at, kind)

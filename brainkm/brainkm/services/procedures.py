@@ -8,7 +8,8 @@ import sqlite3
 from dataclasses import dataclass
 
 from brainkm.models.brain_config import BrainConfig
-from brainkm.services.memory import new_ulid, remember_neuron
+from brainkm.services.memory import new_ulid
+from brainkm.services.memory_writer import write_memory
 from brainkm.services.search import resolve_node_ref
 
 
@@ -227,8 +228,9 @@ def upsert_procedure_neuron(
     chain = " → ".join(tools[:4])
     title = chain[:160]
     body = _format_procedure_body(tools, titles)
-    record = remember_neuron(
+    record, _ = write_memory(
         conn,
+        index_links=False,
         title=title,
         content=body,
         kind="procedure",

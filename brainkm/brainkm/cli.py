@@ -579,99 +579,29 @@ def _run_stdin_hook(
 ) -> None:
     import sys
 
-    from brainkm.services.hooks import (
-        build_antigravity_hook_stdout,
-        build_claude_hook_stdout,
-        build_codex_hook_stdout,
-        build_cursor_hook_stdout,
-        normalize_antigravity_stdin,
-    )
+    from brainkm.services.client_adapters import get_client_adapter
 
-    kind = (client or "cursor").strip().lower()
-    # All hook hosts are fail-soft so a broken hook never blocks the agent.
-    # Codex exit code 2 means "block" for PreToolUse/Stop — always exit 0 on errors.
-    fail_soft = kind in ("cursor", "claude", "antigravity", "codex")
-
+    adapter = get_client_adapter(client or "cursor")
     try:
-        payload = sys.stdin.read()
-        if kind == "antigravity" and payload.strip():
-            try:
-                data = json.loads(payload)
-                if isinstance(data, dict):
-                    payload = json.dumps(normalize_antigravity_stdin(data, event=event))
-            except json.JSONDecodeError:
-                pass
-        result = handler(payload)
+        result = handler(adapter.normalize_stdin(sys.stdin.read(), event))
+        output = adapter.hook_output(result, event) if event is not None else None
     except Exception as exc:
         logger.error("%s failed: %s", handler_name, exc)
-        if fail_soft:
-            if kind == "antigravity" and event:
-                from brainkm.services.hooks import HookRunResult
+        if not adapter.fail_soft:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
+        # Supported hosts must never block the agent on a hook error.
+        output = adapter.failure_output(handler_name, event)
+        if output is not None:
+            typer.echo(json.dumps(output))
+        raise typer.Exit(code=0) from exc
 
-                typer.echo(
-                    json.dumps(
-                        build_antigravity_hook_stdout(
-                            HookRunResult(
-                                hook=handler_name,
-                                session_id=None,
-                                skipped=True,
-                                reason=str(exc),
-                            ),
-                            event,
-                        )
-                    )
-                )
-            elif kind == "codex":
-                from brainkm.services.hooks import HookRunResult
-
-                typer.echo(
-                    json.dumps(
-                        build_codex_hook_stdout(
-                            HookRunResult(
-                                hook=handler_name,
-                                session_id=None,
-                                skipped=True,
-                                reason=str(exc),
-                            ),
-                            event or "stop",
-                        )
-                    )
-                )
-            raise typer.Exit(code=0) from exc
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from exc
-
-    if event is not None:
-        if result.skipped:
-            logger.info("%s skipped: %s", handler_name, result.reason)
-        else:
-            logger.info("%s ok session_id=%s", handler_name, result.session_id)
-        if kind == "claude":
-            payload_out = build_claude_hook_stdout(result, event)
-            if payload_out is not None:
-                typer.echo(json.dumps(payload_out))
-            return
-        if kind == "codex":
-            typer.echo(json.dumps(build_codex_hook_stdout(result, event)))
-            return
-        if kind == "antigravity":
-            typer.echo(json.dumps(build_antigravity_hook_stdout(result, event)))
-            return
-        # Cursor: emit JSON for inject events; capture-only events print nothing.
-        try:
-            typer.echo(json.dumps(build_cursor_hook_stdout(result, event)))
-        except ValueError:
-            if result.skipped:
-                logger.info("%s (no stdout) skipped: %s", handler_name, result.reason)
-            else:
-                logger.info("%s (no stdout) ok session_id=%s", handler_name, result.session_id)
-        return
-
-    # Capture-only hooks (no event): keep stdout empty for every host (JSON-clean).
     if result.skipped:
         logger.info("%s skipped: %s", handler_name, result.reason)
     else:
         logger.info("%s ok session_id=%s", handler_name, result.session_id)
+    if output is not None:
+        typer.echo(json.dumps(output))
 
 
 @app.command("session-start")
@@ -818,8 +748,8 @@ def bench_run_cmd(
     ),
 ) -> None:
     """Run a bench suite."""
+    from brainkm.bench.bench_runner import format_suite_result, run_bench_suite
     from brainkm.db.paths import brain_db_path
-    from brainkm.services.bench_runner import format_suite_result, run_bench_suite
 
     if live and suite != "token":
         typer.echo("--live is only supported for the token suite", err=True)
@@ -827,7 +757,7 @@ def bench_run_cmd(
 
     db_path = brain_db_path(project_dir)
     if suite == "longmemeval":
-        from brainkm.services.longmemeval_bench import run_longmemeval_suite
+        from brainkm.bench.longmemeval_bench import run_longmemeval_suite
 
         result = run_longmemeval_suite(
             db_path,
@@ -853,7 +783,7 @@ def bench_run_cmd(
         import platform
 
         from brainkm import __version__
-        from brainkm.services.cma_bench import render_cma_scorecard_markdown
+        from brainkm.bench.cma_bench import render_cma_scorecard_markdown
 
         commit = None
         try:
@@ -893,8 +823,8 @@ def bench_probe_cmd(
     ),
 ) -> None:
     """Probe live context_pack size for one query against project brain.db."""
+    from brainkm.bench.token_bench import probe_context_pack
     from brainkm.db.paths import brain_db_path
-    from brainkm.services.token_bench import probe_context_pack
 
     db_path = brain_db_path(project_dir)
     result = probe_context_pack(db_path, query, baseline_files=baseline)
@@ -1939,6 +1869,17 @@ def connect_cmd(
         typer.echo(f"  warning: {warning}", err=True)
     if transport == "http":
         typer.echo("Ensure the shared server is running: brainkm serve --project-dir .")
+
+
+@app.command("diagnostics")
+def diagnostics_cmd(project_dir: Path | None = typer.Option(None, "--project-dir")) -> None:
+    """Check local storage and configuration in read-only mode and print JSON."""
+    from brainkm.services.diagnostics import project_diagnostics
+
+    report = project_diagnostics(project_dir)
+    typer.echo(json.dumps(report, indent=2))
+    if not report["ok"]:
+        raise typer.Exit(code=1)
 
 
 @app.command("doctor")

@@ -99,7 +99,8 @@ MemNetwork/
 │   │   │   ├── brain_config.py    # .brain/config.json schema
 │   │   │   └── schemas.py         # MCP tool I/O
 │   │   ├── tools/                 # MCP handlers
-│   │   ├── services/              # memory, search, budget, learning, …
+│   │   ├── services/              # memory, retrieval, budget, learning, …
+│   │   ├── bench/                 # suites, runner, metrics and fixtures
 │   │   ├── adapters/              # graphify, transcripts, distill, redaction
 │   │   ├── tui/                   # Textual configure app (optional [tui])
 │   │   └── db/                    # SQLite + migrations
@@ -442,3 +443,13 @@ MCP tool (tools/) → Service (services/) → Adapter (adapters/) → SQLite (db
 - DB: WAL mode, migrations, FTS5 sync.
 
 Read `.cursor/rules/memnetwork-architecture.mdc` for full rules.
+
+
+### Extending the memory pipeline
+
+- New memory sources call `services.memory_writer.write_memory`. The caller commits. Each write groups redaction, insertion, audit, optional embeddings, provenance and indexing in a savepoint. Use `index_links=False` for generated concepts and auxiliary records that should skip graph expansion. Graphify imports retain their bulk structural path.
+- `services.capture` prepares and distills before acquiring the write lock. It rechecks duplicates under the lock, stores chunks and memories, builds the episode, then runs session maintenance. Keep SQLite record and chunk operations in `db.neuron_repository` and `db.capture_repository`.
+- `services.search` orchestrates recall and traversal. `services.context_pack` compiles and scores packs. Edit lexical search, graph activation, seed parsing, graph selection, procedure selection and rendering in `services/retrieval/`.
+- Implement host-specific input normalization, output envelopes and failure handling in `services.client_adapters`. Keep capture-only stdout empty on success.
+- Add benchmark suites under `brainkm.bench` and register them in `bench_runner.py`. Legacy service imports remain available for existing clients.
+- Run `brainkm diagnostics --project-dir .` to check a local database without migrating it. The report excludes memory bodies and credentials. Use `brainkm doctor` for MCP connectivity and host wiring.
