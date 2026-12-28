@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phase 4.1 · MemNetwork TUI audit</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f9fb;color:#202233;font:16px/1.6 system-ui,sans-serif}
+nav{background:#1a1b23;padding:15px 5%;display:flex;gap:20px;flex-wrap:wrap;align-items:center}
+nav a,nav b{font-size:14px;color:#f6f4ff;text-decoration:none}nav b{color:#a4efd4;margin-right:auto}
+main{margin:45px auto 100px;max-width:1150px;width:90%}
+h1,h2,h3{line-height:1.25;letter-spacing:-.02em}h1{font-size:clamp(28px,4vw,48px)}
+h2{border-top:1px solid #cacdda;padding-top:28px;margin-top:45px}h3{margin-top:34px;color:#3c2e69}
+p,li{max-width:92ch}li{margin-bottom:10px}a{color:#5231a2;text-underline-offset:3px}
+code{background:#eae9f2;padding:1px 4px;border-radius:4px;font-size:.9em;overflow-wrap:anywhere}
+section{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:28px 0}
+section a{background:#1a1b23;color:#f1eefc;padding:12px;border-radius:9px;font-size:14px;text-decoration:none}
+img{width:100%;aspect-ratio:1.45;object-fit:contain;display:block;margin-bottom:10px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:15px;min-width:640px}
+td,th{text-align:left;vertical-align:top;border-bottom:1px solid #dce0ec;padding:12px}
+th{background:#ecebf5;color:#38286a}tr:nth-child(2n){background:white}
+@media(max-width:720px){section{grid-template-columns:1fr}nav{gap:9px}main{margin-top:20px}}
+@media print{nav{display:none}tr,section{break-inside:avoid}body{font-size:11pt}td,th{font-size:9pt;padding:6px}.scroll{overflow:visible}h2,h3{break-after:avoid}}
+</style>
+<nav><b>MEMNETWORK &nbsp; / &nbsp; 0.9.3</b><a href="#urgent">First fixes</a><a href="#other">Findings</a><a href="#design">UI direction</a><a href="#verification-plan">Tests</a><a href="index.html">77 captures ↗</a></nav><main>
+<h1>MemNetwork TUI audit · Phase 4.1</h1>
+<p><strong>Recommendation — fix settings persistence and review shortcuts before changing layouts.</strong> An unchecked consent switch, a confirmed discard and a background review selection can all produce lasting changes that the user did not intend. A visual redesign alone would carry these behaviors forward.</p>
+<p><a href="index.html">Browse 77 annotated screenshots</a> · <a href="screens/">All SVG files</a> · <a href="#verification-plan">Test plan</a></p>
+<p>Open <code>index.html</code> locally with the adjacent <code>screens</code> folder. Use the arrow keys to browse, slash to filter by screen or terminal size, and Escape to clear. The captures are from the running app. Nothing here is a proposed interface.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Audited build</th>
+<th>Scope</th>
+<th>Existing suite</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>brainkm 0.9.3 · <code>4ee5fea</code> · Textual 8.2.8</td>
+<td>4 screens, 12 wizard steps, 11 settings groups plus key entry, 3 custom dialogs, Help and command palette</td>
+<td>96 passed including 4 visual snapshots</td>
+</tr>
+</tbody>
+</table></div>
+<section><a href="index.html#consent-toast"><img src="screens/consent-toast.svg" alt="Cloud consent switched off after save">01 &nbsp; Consent after Save ↗</a>
+<a href="index.html#small-action"><img src="screens/small-action.svg" alt="Ambiguous actions in a compact terminal">11 &nbsp; Actions at 80×24 ↗</a>
+<a href="index.html#wiz-12"><img src="screens/wiz-12.svg" alt="Shared setup after skipping install">08–09 &nbsp; Setup completion ↗</a></section>
+<h2 id="urgent">First fixes</h2>
+<p>The four findings below can change stored data or permission settings. The reported disk values come from reading the temporary project's JSON, environment file, review queue and SQLite rows after the action. A screenshot alone cannot establish what was written. Reproduce only with disposable projects and dummy credentials.</p>
+<h3>01 · Cloud consent persisted against the displayed choice</h3>
+<p><a href="index.html#consent-toast">Saved state</a> · <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/screens/config_editor.py#L368">Config save</a> · <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/widgets/config_form.py#L424">Form changes</a></p>
+<ol>
+<li>In Config select Groq. The form automatically switches consent on.</li>
+<li>Explicitly turn Cloud Distill Consent off. Save without changing providers.</li>
+<li>The form and its pre-save state both showed false. The saved <code>capture.cloud_distill_acknowledged</code> was <strong>true</strong>. The success notification appeared while the switch still showed off.</li>
+</ol>
+<p>The save handler forces the value back on for Groq. The provider checks this flag before processing. No upload was attempted in this test. Require explicit opt-in and honor withdrawal. If Groq needs consent, keep cloud processing disabled and explain the conflict beside the field. Test true → false, restart, and the next non-networked provider selection.</p>
+<h3>02 · Confirmed discard can later write a credential</h3>
+<p><a href="index.html#confirm">Prompt</a> · <a href="index.html#discarded">Retained input</a> · <a href="index.html#resave">Unrelated save</a> · <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/app.py#L160">Navigation code</a></p>
+<ol>
+<li>Toggle Auto Observe on and enter a dummy API key. Choose Dashboard and confirm Discard.</li>
+<li>Reopen Config. The same screen instance was clean, yet Auto Observe was on and a 22-character masked draft remained. The stored switch was still off.</li>
+<li>In a second run, change only Auto Hygiene after returning. Save wrote both the previously discarded switch and the dummy key to disk.</li>
+</ol>
+<p>The navigation modal only calls <code>mark_clean()</code>. The separate <strong>Discard button inside Config</strong> reloaded the values and cleared the key correctly. Reuse one reset path. Wait for it to complete, clear the secret immediately and assert that subsequent saves leave the discarded fields and environment file untouched.</p>
+<h3>03 · Saving a key can replace unreadable project settings</h3>
+<p><a href="index.html#malformed-key">Load error</a> · <a href="index.html#overwritten">After Save</a> · <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/screens/config_editor.py#L221">Load handling</a></p>
+<p>Open a project with malformed <code>.brain/config.json</code>. No settings forms mount. Enter a dummy key. Save becomes enabled even though loading failed. Saving replaced the original file with 5,283 bytes of defaults in this run. The load error remained under the success messages.</p>
+<p>Block config writes until a valid baseline loads. Show the file, error and Retry action at the top. Any recovery or reset must be explicit and preserve the original. Test malformed JSON and schema failures by comparing original bytes before and after key edits.</p>
+<h3>04 · Dashboard shortcuts act on an unseen review row</h3>
+<p><a href="index.html#n-before">Before N</a> · <a href="index.html#n-after">After N</a> · <a href="index.html#y-after">Separate Y run</a> · <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/screens/dashboard.py#L23">Bindings</a></p>
+<p>Open Dashboard with one synthetic pending decision at 100×36. Without tabbing or scrolling, focus was on <code>dashboard-container</code> and the table began at row index 58. Pressing <strong>N</strong> removed the item from the queue and set <code>valid_until</code>, archiving it. In a separate project <strong>Y</strong> removed the item and raised its confidence from 0.45 to 1.0.</p>
+<p>Limit Y/N to a visibly focused row or its detail dialog. State the record title and consequence before rejection, then provide Undo. The unfocused-key test must assert both unchanged queue files and unchanged database rows.</p>
+<h2 id="other">Other reproducible findings</h2>
+<p>High priority means lost edits, a blocked workflow or incorrect setup guidance. Medium priority means the user can recover but must infer the correct state or find a hidden control.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Priority</th>
+<th>Reproduction and observed behavior</th>
+<th>Recommended acceptance check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>05</td>
+<td>High</td>
+<td>In Config, edit a switch, focus the Dashboard button, press Q. The app exits with dirty state and no confirmation. Ordinary screen changes and palette navigation did prompt.</td>
+<td>Route Quit through the same guard. Cancel retains the draft. Confirmed discard clears it.</td>
+</tr>
+<tr>
+<td>06</td>
+<td>High</td>
+<td>Enter 17 in Max Neurons / Plan, then <a href="index.html#empty">clear the input</a>. Save stays available and writes 17. The <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/widgets/config_form.py#L424">coercion handler</a> ignores parse failures.</td>
+<td>Keep invalid raw text visible, flag the field and block Save for empty or incomplete required numbers.</td>
+</tr>
+<tr>
+<td>07</td>
+<td>High</td>
+<td>Open a new project. Press D before installing. <a href="index.html#no-install">Dashboard</a> creates only <code>.brain/pending</code>. On <a href="index.html#restart">relaunch</a> the presence of this folder bypasses setup.</td>
+<td>Listing pending items should be read-only. Check initialization independently of folder existence. Test two consecutive launches.</td>
+</tr>
+<tr>
+<td>08</td>
+<td>High</td>
+<td>Skip Install and the remaining optional steps in an empty directory. Both <a href="index.html#tall-12">single-app</a> and <a href="index.html#wiz-12">shared</a> completion say the project is set up. The directory was empty.</td>
+<td>Track installed, skipped, failed and verified outcomes. Offer Resume setup when installation never ran.</td>
+</tr>
+<tr>
+<td>09</td>
+<td>High</td>
+<td>Select two apps. <a href="index.html#wiz-12">Shared completion</a> renders “Click below” and “You do need to start the brain for every chat”. Rich consumes <code>[Start Brain]</code> and <code>[not]</code> in the <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/screens/wizard.py#L443">instructions</a>.</td>
+<td>Render literal text or escape markup. Assert the <strong>rendered</strong> instructions name the button and state that one running server suffices.</td>
+</tr>
+<tr>
+<td>10</td>
+<td>High</td>
+<td>Uncheck all clients and choose Run Step. <a href="index.html#no-clients">Install proposes Cursor</a> because <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/screens/wizard.py#L695">the empty list is replaced</a>. No installation was executed.</td>
+<td>Stay on app selection and ask for an explicit choice. Allow a clearly labeled manual setup path if supported.</td>
+</tr>
+<tr>
+<td>11</td>
+<td>High</td>
+<td>At <a href="index.html#small-action">80×24</a>, Graph Sync and Graph Status both read “[ Graph”. Two benchmarks both read “[ Bench:”. After Graph Status, <a href="index.html#log-foc">the focused log</a> starts at row index 27 and the container stays at scroll offset 0.</td>
+<td>Use fewer columns or a list. Show a distinct verb for every action. Selecting a command must visibly reveal progress and output.</td>
+</tr>
+<tr>
+<td>12</td>
+<td>High</td>
+<td>On a fresh project the sidebar reports <a href="index.html#dashboard">Graph fresh</a>. <a href="index.html#graph-log">Graph Status</a> reports no graph JSON, zero code nodes and unavailable. The <a href="https://github.com/noyal1234/MemNetwork/blob/4ee5fea/brainkm/brainkm/tui/screens/dashboard.py#L261">sidebar</a> treats a false stale flag as sufficient.</td>
+<td>Check availability before freshness. Show “Not built” with a Sync action, then distinguish stale, fresh and failed.</td>
+</tr>
+<tr>
+<td>13</td>
+<td>Medium</td>
+<td>Enter <a href="index.html#invalid">999999</a> in Max Neurons / Plan. Save disables correctly but the <a href="index.html#invalid-bottom">reason</a> sits at row index 335 in the observed 120×40 view.</td>
+<td>Put the reason next to the input. Make an error summary jump to the first invalid field.</td>
+</tr>
+<tr>
+<td>14</td>
+<td>Medium</td>
+<td>Toggle Auto Observe on and back off. <a href="index.html#small-confirm">Leaving still prompts</a> and Save remains enabled.</td>
+<td>Compare the normalized draft to its baseline and track credential edits independently.</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Medium</td>
+<td>With Cursor alone, skip Cursor CLI. Forward navigation jumps from step 7 to 9. Back opens <a href="index.html#back-claude">the excluded Claude step</a>.</td>
+<td>Use the same eligible step sequence for Next, Skip, Back and progress counts.</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Medium</td>
+<td><a href="index.html#first-run">First launch</a> opens step 2 automatically. At 120×40 Back starts at row index 48. At <a href="index.html#fresh-80">80×24</a> only Cursor is visible. <a href="index.html#fresh-tab">Tab</a> reveals navigation but loses context.</td>
+<td>Keep the active question, progress and primary action visible. Collapse the log until needed.</td>
+</tr>
+<tr>
+<td>17</td>
+<td>Medium</td>
+<td>Focus Review then resize to <a href="index.html#dash-80">80×24</a>. The queue heading shrinks to “R” against the hint. <a href="index.html#dash-80-bottom">Horizontal movement</a> reveals the title but loses IDs. At <a href="index.html#dash-60">60×20</a> little usable content survives.</td>
+<td>Stack panels, shorten hints, lead with the title, keep selection visible and move secondary metadata to Detail.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="design">UI direction</h2>
+<p><strong>Keep the existing Textual app.</strong> The same operations already have a working CLI, service layer and keyboard entry points. The immediate problem is making each action and its consequences clear at ordinary terminal sizes. A separate web console would not resolve the persistence bugs.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Keep</th>
+<th>Change first</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="index.html#dashboard">Dashboard</a></td>
+<td>Status summary, refresh, review detail</td>
+<td>Lead with project, capture state, active client wiring and pending work. Put unconfigured optional providers behind Diagnostics. Distinguish “not configured” from a configured provider failing. Show actual last capture when available.</td>
+</tr>
+<tr>
+<td><a href="index.html#config">Config</a></td>
+<td>Bottom action row, live schema checks, masked inputs</td>
+<td>Group by task with a keyboard-accessible section picker. Start with Capture, Retrieval, Integrations and Advanced. Keep key entry near the provider. Show changed fields, current validation and one Save result.</td>
+</tr>
+<tr>
+<td><a href="index.html#actions">Actions</a></td>
+<td>Local service commands and streamed logs</td>
+<td>Separate inspection, maintenance, benchmarks and removal. Keep progress visible and name the running operation. Replace dense button rows with a selectable list on small screens. Reserve a confirmation with an impact summary for destructive operations.</td>
+</tr>
+<tr>
+<td><a href="index.html#tall-2">Wizard</a></td>
+<td>Multi-client choice and offline rules</td>
+<td>Make the default path project → apps → review and install → verify. Offer semantic retrieval, CLI helpers, graph sync and visualization downloads only when relevant.</td>
+</tr>
+<tr>
+<td><a href="index.html#detail">Review</a></td>
+<td>Title, body, confidence and provenance</td>
+<td>Bring the pending count and next title above the fold. Show explicit Approve and Archive controls with focused keyboard shortcuts.</td>
+</tr>
+<tr>
+<td><a href="index.html#search">Search</a> and <a href="index.html#help-full">Help</a></td>
+<td>Slash and keyboard navigation</td>
+<td>Label navigation, executable actions and CLI references separately. Replace the timed help notification with a dismissible, scrollable reference. Show shortcuts only where they apply.</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Responsive behavior</h3>
+<p>These are proposed design targets. Measurements below are from the current build. Config height is the visible scroll area, excluding the footer and Save row. The action label width is the first button’s available content width. Row indices start at zero.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Terminal</th>
+<th style="text-align:right">Config visible rows</th>
+<th style="text-align:right">Config maximum scroll</th>
+<th style="text-align:right">Action label cells</th>
+<th>Proposed behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>60×20</td>
+<td style="text-align:right">10</td>
+<td style="text-align:right">453</td>
+<td style="text-align:right">8</td>
+<td>One column with short commands. If unsupported, show a useful minimum-size message.</td>
+</tr>
+<tr>
+<td>80×24</td>
+<td style="text-align:right">14</td>
+<td style="text-align:right">372</td>
+<td style="text-align:right">12</td>
+<td>One pane, persistent actions, compact status, task list and reachable output.</td>
+</tr>
+<tr>
+<td>100×36</td>
+<td style="text-align:right">26</td>
+<td style="text-align:right">331</td>
+<td style="text-align:right">16</td>
+<td>Two panes only when their contents fit. Put long hints on demand.</td>
+</tr>
+<tr>
+<td>120×40</td>
+<td style="text-align:right">30</td>
+<td style="text-align:right">320</td>
+<td style="text-align:right">20</td>
+<td>Overview and pending work side by side. Keep setup navigation on screen.</td>
+</tr>
+<tr>
+<td>160×50</td>
+<td style="text-align:right">40</td>
+<td style="text-align:right">307</td>
+<td style="text-align:right">28</td>
+<td>Use extra space for a selected record or command preview.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use one focus treatment throughout. Keep violet for the current selection, reserve red for failures requiring action, and pair every status color with a word or symbol. Shorten the repeated project path in the header. Prefer one border per region, meaningful headings and aligned values over brackets around every action. Keep <a href="index.html#fallback">ANSI fallback</a> legible without relying on color alone.</p>
+<h2 id="verification-plan">Verification plan</h2>
+<ol>
+<li><strong>Persistence and review first.</strong> Add regressions for 01–06 using temporary files, real save workers and database readback. Check Cancel, Discard, re-entry, unrelated writes, failures and app restart. Include a no-op test for each review shortcut outside the queue.</li>
+<li><strong>Setup next.</strong> Exercise new, partial and initialized projects. Verify zero, one and multiple clients, skipped and failed installation, Back after filtered steps, and the rendered completion text. Mock host changes and network calls.</li>
+<li><strong>Layout and focus.</strong> Start with 80×24 and 120×40. Capture top and bottom positions, errors, empty and populated review, open dialogs and hidden overflow. Assert the focused control intersects its visible container after every Tab and resize. Preserve Escape-to-cancel and the current default of keeping project memory on uninstall.</li>
+<li><strong>Then prototype the dashboard and navigation.</strong> Ask someone unfamiliar with the project to identify whether capture works, review one pending item, change one setting and find the output of Graph Status. Record misclicks and unassisted completion before expanding the design.</li>
+</ol>
+<h2>Method and limitations</h2>
+<p>The audit used <code>BrainkmConfigureApp.run_test</code>, Textual Pilot input, direct form value changes, focus and scroll controls, and native Textual SVG exports. The installed version was 0.9.3. Temporary projects used migrated databases, one synthetic decision when needed, dummy credentials and a separate home directory. The gallery includes 150×58 and 150×60 views to show long steps and sections in full. Log timestamps were fixed for readability. External font imports were removed from the exports for offline viewing. Font appearance and some glyphs depend on the viewer.</p>
+<p>The existing suite ran with <code>python -m pytest -q brainkm/tests/tui</code>. The additional checks used rendered text, geometry and saved state. Successful checks included refresh, review detail, Escape from dialogs, the in-form Discard button, the palette navigation guard, range validation and a default-off purge option. These are separate from the 96 existing tests.</p>
+<p>No real client was installed or removed. No real key, paid API, provider upload, model download, live graph extraction or destructive repair was exercised. Hardware and reachability values reflect an isolated test environment. ANSI fallback was selected in the app. Physical terminal rendering, screen-reader behavior, long-running production workloads and cross-platform parity still need validation.</p>
+</main></html>
