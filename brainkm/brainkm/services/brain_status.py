@@ -104,6 +104,9 @@ def build_brain_status_summary(project_dir: Path | None = None) -> dict[str, Any
                 "SELECT COUNT(*) as c FROM nodes WHERE kind='memory' AND valid_until IS NULL"
             ).fetchone()
             result["neuron_count"] = row["c"] if row else 0
+            result["last_capture"] = conn.execute(
+                "SELECT MAX(datetime(created_at)) FROM nodes WHERE source GLOB 'capture_episode:*'"
+            ).fetchone()[0]
             code_nodes, edges = graph_counts(conn)
             result["code_node_count"] = code_nodes
             result["edge_count"] = edges

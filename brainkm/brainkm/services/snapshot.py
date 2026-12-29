@@ -177,8 +177,8 @@ _TOOL_SEARCH_SELECT = (
 def _claude_toolsearch_lead_in(session_id: str | None) -> str:
     """Imperative ToolSearch + session_id — Claude Code only (never other hosts)."""
     lines = [
-        "## Load brainkm tools first",
-        f'Before any brainkm call: ToolSearch "{_TOOL_SEARCH_SELECT}"',
+        "## Only load tools when needed",
+        f'Before the first needed brainkm call: ToolSearch "{_TOOL_SEARCH_SELECT}"',
     ]
     if session_id:
         lines.append(

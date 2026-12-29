@@ -24,8 +24,7 @@ SECTION_FIELDS: dict[str, list[dict[str, Any]]] = {
             "options": distill_mode_select_options(),
             "help": (
                 "How to extract neurons from transcripts. "
-                "Choosing groq also turns on Cloud Distill Consent "
-                "(transcripts may leave this machine)."
+                "Groq requires explicit Cloud Distill Consent."
             ),
         },
         {
@@ -34,7 +33,7 @@ SECTION_FIELDS: dict[str, list[dict[str, Any]]] = {
             "type": "bool",
             "help": (
                 "Required for distill_mode=groq. Confirms transcript excerpts may be "
-                "sent to Groq. Selecting Groq as Distill Mode turns this on automatically."
+                "sent to Groq. With consent off, distillation uses local rules."
             ),
         },
         {
@@ -354,10 +353,11 @@ class ConfigForm(Vertical):
     class Changed(Message):
         """A config field was edited."""
 
-        def __init__(self, section: str, data: dict[str, Any]) -> None:
+        def __init__(self, section: str, data: dict[str, Any], errors: dict[str, str]) -> None:
             super().__init__()
             self.section = section
             self.data = data
+            self.errors = errors
 
     def __init__(
         self,
@@ -369,6 +369,7 @@ class ConfigForm(Vertical):
         super().__init__(id=id, classes="config-section")
         self._section = section
         self._values = dict(values)
+        self._parse_errors: dict[str, str] = {}
         self._fields = SECTION_FIELDS.get(section, [])
 
     def compose(self) -> ComposeResult:
@@ -387,6 +388,7 @@ class ConfigForm(Vertical):
 
                     if field["type"] == "bool":
                         yield Switch(value=bool(current), id=field_id)
+                        yield Static("On" if current else "Off", classes="switch-state")
                     elif field["type"] == "select":
                         options = self._select_options(field["options"])
                         yield Select(
@@ -410,11 +412,19 @@ class ConfigForm(Vertical):
 
                 if field.get("help"):
                     yield Static(field["help"], classes="field-help")
+                error = Static(
+                    "", id=f"error-{field_id}", classes="field-help field-error", markup=False
+                )
+                error.display = False
+                yield error
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self._update_from_field(event.input.id or "", event.value)
 
     def on_switch_changed(self, event: Switch.Changed) -> None:
+        event.switch.parent.query_one(".switch-state", Static).update(
+            "On" if event.value else "Off"
+        )
         self._update_from_field(event.switch.id or "", event.value)
 
     def on_select_changed(self, event: Select.Changed) -> None:
@@ -435,31 +445,15 @@ class ConfigForm(Vertical):
         try:
             value = self._coerce(raw_value, field_def)
         except (ValueError, TypeError):
-            return  # Ignore invalid input until user fixes it
-
-        if value == self._get_nested(key):
-            # Select/Switch/Input widgets fire a Changed event when they are
-            # first mounted with their initial value (a Textual quirk) —
-            # that is not a real user edit, so don't mark the form dirty.
-            return
-
-        self._set_nested(key, value)
-        # Selecting Groq implies cloud-upload consent (same as the setup wizard).
-        # Otherwise distill_mode=groq + acknowledged=false is a silent no-op → rules.
-        if (
-            self._section == "capture"
-            and key == "distill_mode"
-            and value == "groq"
-            and not self._values.get("cloud_distill_acknowledged")
-        ):
-            self._set_nested("cloud_distill_acknowledged", True)
-            try:
-                switch = self.query_one("#field-capture-cloud_distill_acknowledged", Switch)
-                if not switch.value:
-                    switch.value = True
-            except Exception:
-                pass
-        self.post_message(self.Changed(self._section, dict(self._values)))
+            self._parse_errors[key] = (
+                "Enter a whole number." if field_def["type"] == "int" else "Enter a number."
+            )
+        else:
+            had_error = self._parse_errors.pop(key, None)
+            if value == self._get_nested(key) and had_error is None:
+                return
+            self._set_nested(key, value)
+        self.post_message(self.Changed(self._section, dict(self._values), dict(self._parse_errors)))
 
     def _get_nested(self, key: str) -> Any:
         """Read a flat or one-level dotted key from the section dict."""

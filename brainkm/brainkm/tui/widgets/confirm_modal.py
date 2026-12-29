@@ -1,9 +1,9 @@
-"""Confirm / discard modal used when leaving a dirty Config editor."""
+"""Confirmation dialog for discarding settings or archiving a review item."""
 
 from __future__ import annotations
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
@@ -11,9 +11,9 @@ from brainkm.tui.theme import bracket_label, escape_markup
 
 
 class ConfirmDiscardModal(ModalScreen[bool]):
-    """Ask whether to discard unsaved config changes.
+    """Show an optional scrollable record above the action consequences.
 
-    Returns ``True`` if the user chooses Discard, ``False`` for Cancel.
+    Returns ``True`` if the user confirms, ``False`` for Cancel.
     Styles live in ``styles/app.tcss`` (``ConfirmDiscardModal`` rules) so
     custom design tokens resolve correctly.
     """
@@ -22,20 +22,37 @@ class ConfirmDiscardModal(ModalScreen[bool]):
         ("escape", "cancel", "Cancel"),
     ]
 
+    def __init__(
+        self,
+        *,
+        title: str = "Unsaved changes",
+        body: str = "You have unsaved config edits. Discard them and leave?",
+        confirm_label: str = "Discard",
+        impact: str = "",
+    ) -> None:
+        super().__init__()
+        self.set_class(bool(impact), "with-impact")
+        self._impact = impact
+        self._title = title
+        self._body = body
+        self._confirm_label = confirm_label
+
     def compose(self) -> ComposeResult:
         with Vertical(id="confirm-discard-box"):
             yield Static(
-                escape_markup("Unsaved changes"),
+                escape_markup(self._title),
                 classes="modal-title",
             )
-            yield Static(
-                "You have unsaved config edits. Discard them and leave?",
-                classes="modal-body",
-            )
+            if self._impact:
+                with VerticalScroll(id="confirmation-record"):
+                    yield Static(self._body, markup=False, classes="modal-body")
+                yield Static(self._impact, markup=False, id="confirmation-impact")
+            else:
+                yield Static(self._body, markup=False, classes="modal-body")
             with Horizontal(classes="modal-buttons"):
-                yield Button(bracket_label("Cancel"), id="btn-cancel")
+                yield Button("Cancel" if self._impact else bracket_label("Cancel"), id="btn-cancel")
                 yield Button(
-                    bracket_label("Discard"),
+                    self._confirm_label if self._impact else bracket_label(self._confirm_label),
                     id="btn-discard-confirm",
                     classes="-error",
                 )

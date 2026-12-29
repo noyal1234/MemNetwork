@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from textual import work
+from textual import events, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import (
     Button,
@@ -22,8 +22,9 @@ from textual.widgets import (
 )
 from textual.worker import Worker, WorkerState
 
+from brainkm.db.paths import brain_db_path
 from brainkm.services.distill_status import DISTILL_MODE_LABELS, PRIMARY_DISTILL_MODES
-from brainkm.tui.theme import border_color_pair, bracket_label, escape_markup
+from brainkm.tui.theme import escape_markup
 from brainkm.tui.widgets.app_pick import AppPickCheckbox
 from brainkm.tui.widgets.rich_log_panel import RichLogPanel
 
@@ -58,6 +59,28 @@ STEPS = [
     STEP_DONE,
 ]
 
+STAGES = {
+    STEP_PROJECT: "Project",
+    STEP_CLIENT: "Apps",
+    STEP_INSTALL: "Review & Install",
+    STEP_DONE: "Verify",
+}
+
+RUN_LABELS = {
+    STEP_PROJECT: "Continue",
+    STEP_CLIENT: "Review",
+    STEP_INSTALL: "Install",
+    STEP_DOCTOR: "Check hardware",
+    STEP_SEMANTIC: "Apply choice",
+    STEP_DISTILL: "Save mode",
+    STEP_CURSOR_CLI: "Set up Cursor CLI",
+    STEP_CLAUDE_CLI: "Set up Claude CLI",
+    STEP_APIKEY: "Save key",
+    STEP_GRAPH: "Sync graph",
+    STEP_VIZ_LLM: "Download model",
+    STEP_DONE: "Resume Setup",
+}
+
 # Plain-language app picker (checkboxes). Primary install client = first selected.
 APP_CHECKBOXES: list[tuple[str, str, str]] = [
     ("cursor", "wizard-app-cursor", "Cursor"),
@@ -85,19 +108,14 @@ CLIENT_WIRING_HINTS: dict[str, str] = {
 def format_install_description(apps: list[str], *, shared: bool) -> str:
     """Plain-language Step 3 copy for the selected coding apps."""
     selected = [a for a in apps if a in CLIENT_WIRING_HINTS] or ["cursor"]
-    wiring = "; ".join(CLIENT_WIRING_HINTS[a] for a in selected)
+    wiring = "\n".join(CLIENT_WIRING_HINTS[a] for a in selected)
     if shared:
         return (
-            "You use more than one coding app. We'll share one brain across them.\n"
-            "Later you'll click Start Brain (or leave one small terminal open while you code). "
-            "You only do that once per day — not for every chat.\n"
-            f"{wiring}."
+            "These apps share one brain. Choose Start Brain after installation. "
+            "Keep the server running while you work.\n\n"
+            f"{wiring}"
         )
-    return (
-        "We'll set up silent memory for one app. You won't need an extra terminal — "
-        "your coding app starts the brain automatically. Silent capture stays on.\n"
-        f"{wiring}."
-    )
+    return f"Your app starts the brain automatically. No extra terminal is needed.\n\n{wiring}"
 
 
 def format_client_tips(apps: list[str]) -> str:
@@ -123,17 +141,11 @@ def format_client_tips(apps: list[str]) -> str:
 
 
 class WizardScreen(Screen):
-    """First-run wizard.
-
-    Walks through: project dir → agent client → install → hardware doctor →
-    semantic quality (consent) → distill mode → Cursor agent CLI (optional) →
-    Claude Code CLI (optional) → API key → graph sync →
-    viz WebLLM prefetch (optional) → done.
-    """
+    """Four-stage setup with an optional customization path after verification."""
 
     BINDINGS = [
         ("d", "switch_dashboard", "Dashboard"),
-        ("escape", "switch_dashboard", "Back"),
+        ("escape", "close_log_or_dashboard", "Back"),
     ]
 
     def __init__(self, project_dir: Path | None = None) -> None:
@@ -151,236 +163,245 @@ class WizardScreen(Screen):
         self._semantic_enable = False
         self._semantic_rerank = False
         self._detected_apps: list[str] = list(detected)
+        self._install_outcome = "pending"
+        self._show_log = False
 
     def compose(self) -> ComposeResult:
         yield Header()
         with Vertical(id="wizard-container"):
-            yield Static(
-                escape_markup("[ WIZARD ]"),
-                classes="panel-title",
-            )
-            yield Static(
-                f"Step 1 of {len(STEPS)} — Set up your project brain",
-                id="wizard-progress",
-                classes="wizard-progress",
-            )
-
-            # --- Step 1: Project directory ---
-            with Vertical(classes="wizard-step", id=STEP_PROJECT):
-                yield Static("1 ─ Project Directory", classes="step-title")
-                yield Static(
-                    f"Project: [bold]{escape_markup(str(self._project_dir))}[/]",
-                    id="wizard-project-path",
-                )
-                yield Static("", id="wizard-project-status")
-
-            # --- Step 2: Which apps (plain language) ---
-            with Vertical(classes="wizard-step", id=STEP_CLIENT):
-                yield Static("2 ─ Which coding apps do you use?", classes="step-title")
-                yield Static(
-                    "Tick every app you code with on this project.\n"
-                    "Already-wired apps are pre-selected when we find their config on disk.\n"
-                    "One app = simplest setup (no extra terminal).\n"
-                    "Two or more = shared memory across them (best if you switch apps).",
-                    classes="step-description",
-                )
-                with Vertical(id="wizard-app-list"):
-                    for kind, widget_id, label in APP_CHECKBOXES:
-                        yield AppPickCheckbox(
-                            label,
-                            id=widget_id,
-                            value=(kind in self._selected_apps),
+            yield Static("", id="wizard-progress", classes="wizard-progress")
+            with Horizontal(id="wizard-workspace"):
+                with VerticalScroll(id="wizard-content"):
+                    # --- Step 1: Project directory ---
+                    with Vertical(classes="wizard-step", id=STEP_PROJECT):
+                        yield Static("Confirm your project directory", classes="step-title")
+                        yield Static(
+                            "Check the folder below before choosing your coding apps. "
+                            "Files are written only when you select Install.",
+                            classes="step-description",
                         )
-                yield Static("", id="wizard-client-status")
-
-            # --- Step 3: Install scaffolding ---
-            with Vertical(classes="wizard-step", id=STEP_INSTALL):
-                yield Static("3 ─ Set up your project brain", classes="step-title")
-                yield Static(
-                    format_install_description(self._selected_apps, shared=self._shared_mode),
-                    id="wizard-install-description",
-                    classes="step-description",
-                )
-                yield Static("", id="wizard-install-status")
-
-            # --- Step 4: Hardware doctor (Ollama) ---
-            with Vertical(classes="wizard-step", id=STEP_DOCTOR):
-                yield Static("4 ─ Hardware Doctor (Ollama)", classes="step-title")
-                yield Static(
-                    "Detect hardware and recommend an Ollama chat/distill model "
-                    "(separate from local retrieval embeddings).",
-                    classes="step-description",
-                )
-                yield Static("", id="wizard-doctor-status")
-
-            # --- Step 5: Semantic quality (retrieval embeddings) ---
-            with Vertical(classes="wizard-step", id=STEP_SEMANTIC):
-                yield Static("5 ─ Semantic Quality (Optional)", classes="step-title")
-                yield Static(
-                    "Local retrieval embeddings (MiniLM) — not an Ollama/chat model.\n"
-                    "Doctor recommends; you consent. Default stays hashing (zero-dep).",
-                    classes="step-description",
-                )
-                yield Static("", id="wizard-semantic-recommend")
-                yield Static("", id="wizard-semantic-deps")
-                with RadioSet(id="wizard-semantic-radio"):
-                    yield RadioButton(
-                        "Enable MiniLM quality (~90 MB download)",
-                        id="radio-semantic-enable",
-                    )
-                    yield RadioButton(
-                        "Skip — keep hashing embeddings (recommended on small RAM)",
-                        value=True,
-                        id="radio-semantic-skip",
-                    )
-                yield Checkbox(
-                    "Also enable cross-encoder rerank (slower, more precise)",
-                    id="wizard-rerank-check",
-                    value=False,
-                )
-                yield Static("", id="wizard-semantic-status")
-
-            # --- Step 6: Distill mode ---
-            with Vertical(classes="wizard-step", id=STEP_DISTILL):
-                yield Static("6 ─ Distill Mode", classes="step-title")
-                yield Static(
-                    "How should brainkm extract neurons from transcripts?\n"
-                    "Pick one backend. Cursor Agent CLI (next step) only upgrades "
-                    "cursor distill when the agent client is Cursor.",
-                    classes="step-description",
-                )
-                with RadioSet(id="wizard-distill-radio"):
-                    for i, mode in enumerate(PRIMARY_DISTILL_MODES):
-                        yield RadioButton(
-                            DISTILL_MODE_LABELS[mode],
-                            value=(i == 0),
-                            id=f"radio-distill-{mode}",
+                        yield Static(
+                            f"Project: [bold]{escape_markup(str(self._project_dir))}[/]",
+                            id="wizard-project-path",
                         )
-                yield Static("", id="wizard-distill-status")
+                        yield Static("", id="wizard-project-status")
 
-            # --- Step 7: Optional Cursor Agent CLI upgrade ---
-            with Vertical(classes="wizard-step", id=STEP_CURSOR_CLI):
-                yield Static(
-                    "7 ─ Upgrade Cursor Distill (Agent CLI, Optional)",
-                    classes="step-title",
-                )
-                yield Static(
-                    "Not a separate distill mode. Only upgrades cursor mode when "
-                    "agent client is Cursor. Heuristic Cursor distill works without this.",
-                    id="wizard-cursor-cli-description",
-                    classes="step-description",
-                )
-                yield Static(
-                    "1. Install: brainkm cursor install (downloads official script, runs bash safely)\n"  # noqa: E501
-                    "2. PATH: ensure ~/.local/bin is on PATH\n"
-                    "3. Verify: which agent  ·  brainkm cursor doctor",
-                    id="wizard-cursor-cli-checklist",
-                    classes="step-description",
-                )
-                yield Static("", id="wizard-cursor-cli-status")
+                    # --- Step 2: Which apps (plain language) ---
+                    with Vertical(classes="wizard-step", id=STEP_CLIENT):
+                        yield Static("Which coding apps do you use?", classes="step-title")
+                        yield Static(
+                            "Select the apps you use. Multiple apps share one brain.",
+                            classes="step-description",
+                        )
+                        with Vertical(id="wizard-app-list"):
+                            for kind, widget_id, label in APP_CHECKBOXES:
+                                yield AppPickCheckbox(
+                                    label,
+                                    id=widget_id,
+                                    value=(kind in self._selected_apps),
+                                )
+                        yield Static("", id="wizard-client-status")
 
-            # --- Step 8: Optional Claude Code CLI install ---
-            with Vertical(classes="wizard-step", id=STEP_CLAUDE_CLI):
-                yield Static(
-                    "8 ─ Claude Code CLI (Optional)",
-                    classes="step-title",
-                )
-                yield Static(
-                    "Only relevant when Claude Code is one of your selected apps. "
-                    "Installs the `claude` CLI so it can run `/mcp` and pick up "
-                    ".mcp.json / hooks written in Step 3.",
-                    id="wizard-claude-cli-description",
-                    classes="step-description",
-                )
-                yield Static(
-                    "1. Install: npm install -g @anthropic-ai/claude-code\n"
-                    "2. Verify: which claude\n"
-                    "3. Check wiring: brainkm doctor",
-                    id="wizard-claude-cli-checklist",
-                    classes="step-description",
-                )
-                yield Static("", id="wizard-claude-cli-status")
+                    # --- Step 3: Install scaffolding ---
+                    with Vertical(classes="wizard-step", id=STEP_INSTALL):
+                        yield Static("Review installation", classes="step-title")
+                        yield Static("", id="wizard-plan", markup=False)
+                        yield Static(
+                            format_install_description(
+                                self._selected_apps, shared=self._shared_mode
+                            ),
+                            id="wizard-install-description",
+                            classes="step-description",
+                        )
+                        yield Static("", id="wizard-install-status")
 
-            # --- Step 9: API key ---
-            with Vertical(classes="wizard-step", id=STEP_APIKEY):
-                yield Static("9 ─ API Key (Optional)", classes="step-title")
-                yield Static(
-                    "If you chose 'groq', paste your GROQ_API_KEY below.\n"
-                    "Cloud distill uploads transcript excerpts off this machine — "
-                    "continuing with a key confirms capture.cloud_distill_acknowledged.",
-                    classes="step-description",
-                )
-                with Horizontal(classes="config-field"):
-                    yield Label("GROQ_API_KEY:")
-                    yield Input(
-                        placeholder="gsk_...",
-                        password=True,
-                        id="wizard-groq-key",
-                    )
-                yield Static("", id="wizard-apikey-status")
+                    # Optional setup after verification
+                    with Vertical(classes="wizard-step", id=STEP_DOCTOR):
+                        yield Static("Hardware Doctor (Ollama)", classes="step-title")
+                        yield Static(
+                            "Detect hardware and recommend an Ollama chat/distill model "
+                            "(separate from local retrieval embeddings).",
+                            classes="step-description",
+                        )
+                        yield Static("", id="wizard-doctor-status")
 
-            # --- Step 9: Graph sync ---
-            with Vertical(classes="wizard-step", id=STEP_GRAPH):
-                yield Static("10 ─ Graph Sync (Optional)", classes="step-title")
-                yield Static(
-                    "Run Graphify AST extraction and import into brain.db.",
-                    classes="step-description",
-                )
-                yield Static("", id="wizard-graph-status")
+                    # --- Step 5: Semantic quality (retrieval embeddings) ---
+                    with Vertical(classes="wizard-step", id=STEP_SEMANTIC):
+                        yield Static("Semantic Quality (Optional)", classes="step-title")
+                        yield Static(
+                            "Local retrieval embeddings (MiniLM) — not an Ollama/chat model.\n"
+                            "Doctor recommends; you consent. Default stays hashing (zero-dep).",
+                            classes="step-description",
+                        )
+                        yield Static("", id="wizard-semantic-recommend")
+                        yield Static("", id="wizard-semantic-deps")
+                        with RadioSet(id="wizard-semantic-radio"):
+                            yield RadioButton(
+                                "Enable MiniLM quality (~90 MB download)",
+                                id="radio-semantic-enable",
+                            )
+                            yield RadioButton(
+                                "Skip — keep hashing embeddings (recommended on small RAM)",
+                                value=True,
+                                id="radio-semantic-skip",
+                            )
+                        yield Checkbox(
+                            "Also enable cross-encoder rerank (slower, more precise)",
+                            id="wizard-rerank-check",
+                            value=False,
+                        )
+                        yield Static("", id="wizard-semantic-status")
 
-            # --- Step 10: Viz WebLLM prefetch ---
-            with Vertical(classes="wizard-step", id=STEP_VIZ_LLM):
-                yield Static("11 ─ Viz Chat Model (Optional)", classes="step-title")
-                yield Static(
-                    "Prefetch an on-device WebLLM model for `brainkm viz` Ask-your-brain.\n"
-                    "Weights go to ~/.cache/brainkm/webllm/ (once). The browser still needs\n"
-                    "Chrome/Edge + WebGPU; first Ask loads into GPU from your local cache.",
-                    classes="step-description",
-                )
-                with RadioSet(id="wizard-viz-llm-radio"):
-                    yield RadioButton(
-                        "Llama 3.2 1B — recommended (~1 GB)",
-                        value=True,
-                        id="radio-viz-1b",
-                    )
-                    yield RadioButton(
-                        "Llama 3.2 3B — best quality (~2 GB)",
-                        id="radio-viz-3b",
-                    )
-                    yield RadioButton(
-                        "SmolLM2 360M — lightest (~0.3 GB)",
-                        id="radio-viz-smol",
-                    )
-                yield Static("", id="wizard-viz-llm-status")
+                    # --- Step 6: Distill mode ---
+                    with Vertical(classes="wizard-step", id=STEP_DISTILL):
+                        yield Static("Distill Mode", classes="step-title")
+                        yield Static(
+                            "Choose a transcript backend. Groq requires explicit consent.",
+                            classes="step-description",
+                        )
+                        with RadioSet(id="wizard-distill-radio"):
+                            for i, mode in enumerate(PRIMARY_DISTILL_MODES):
+                                yield RadioButton(
+                                    DISTILL_MODE_LABELS[mode],
+                                    value=(i == 0),
+                                    id=f"radio-distill-{mode}",
+                                )
+                        consent = Checkbox(
+                            "Allow sending transcript excerpts to Groq",
+                            id="wizard-groq-consent",
+                        )
+                        consent.display = False
+                        yield consent
+                        yield Static("", id="wizard-distill-status")
 
-            # --- Done ---
-            with Vertical(classes="wizard-step", id=STEP_DONE):
-                yield Static("✓ You're ready", classes="step-title")
-                yield Static(
-                    "Your project brain is set up. Open your coding app and start working —\n"
-                    "memory fills in quietly in the background.",
-                    id="wizard-done-description",
-                    classes="step-description",
-                )
-                yield Static("", id="wizard-done-next-steps")
-                with Horizontal(id="wizard-done-actions"):
-                    yield Button(
-                        bracket_label("Start Brain"),
-                        id="btn-wizard-start-serve",
-                        classes="-primary",
-                        disabled=True,
-                    )
-                yield Static("", id="wizard-done-serve-status")
+                    # --- Step 7: Optional Cursor Agent CLI upgrade ---
+                    with Vertical(classes="wizard-step", id=STEP_CURSOR_CLI):
+                        yield Static(
+                            "Upgrade Cursor Distill (Agent CLI, Optional)",
+                            classes="step-title",
+                        )
+                        yield Static(
+                            "Not a separate distill mode. Only upgrades cursor mode when "
+                            "agent client is Cursor. Heuristic Cursor distill works without this.",
+                            id="wizard-cursor-cli-description",
+                            classes="step-description",
+                        )
+                        yield Static(
+                            "1. Install: brainkm cursor install (downloads official script, runs bash safely)\n"  # noqa: E501
+                            "2. PATH: ensure ~/.local/bin is on PATH\n"
+                            "3. Verify: which agent  ·  brainkm cursor doctor",
+                            id="wizard-cursor-cli-checklist",
+                            classes="step-description",
+                        )
+                        yield Static("", id="wizard-cursor-cli-status")
 
-            # --- Log panel ---
-            yield RichLogPanel(title="[ WIZARD LOG ]", id="wizard-log")
+                    # --- Step 8: Optional Claude Code CLI install ---
+                    with Vertical(classes="wizard-step", id=STEP_CLAUDE_CLI):
+                        yield Static(
+                            "Claude Code CLI (Optional)",
+                            classes="step-title",
+                        )
+                        yield Static(
+                            "Only relevant when Claude Code is one of your selected apps. "
+                            "Installs the `claude` CLI so it can run `/mcp` and pick up "
+                            ".mcp.json / hooks written in Step 3.",
+                            id="wizard-claude-cli-description",
+                            classes="step-description",
+                        )
+                        yield Static(
+                            "1. Install: npm install -g @anthropic-ai/claude-code\n"
+                            "2. Verify: which claude\n"
+                            "3. Check wiring: brainkm doctor",
+                            id="wizard-claude-cli-checklist",
+                            classes="step-description",
+                        )
+                        yield Static("", id="wizard-claude-cli-status")
+
+                    # --- Step 9: API key ---
+                    with Vertical(classes="wizard-step", id=STEP_APIKEY):
+                        yield Static("API Key (Optional)", classes="step-title")
+                        yield Static(
+                            "If you chose 'groq', paste your GROQ_API_KEY below.\n"
+                            "Cloud distill uses the consent choice on the Distill Mode step.",
+                            classes="step-description",
+                        )
+                        with Horizontal(classes="config-field"):
+                            yield Label("GROQ_API_KEY:")
+                            yield Input(
+                                placeholder="gsk_...",
+                                password=True,
+                                id="wizard-groq-key",
+                            )
+                        yield Static("", id="wizard-apikey-status")
+
+                    # --- Step 9: Graph sync ---
+                    with Vertical(classes="wizard-step", id=STEP_GRAPH):
+                        yield Static("Graph Sync (Optional)", classes="step-title")
+                        yield Static(
+                            "Run Graphify AST extraction and import into brain.db.",
+                            classes="step-description",
+                        )
+                        yield Static("", id="wizard-graph-status")
+
+                    # --- Step 10: Viz WebLLM prefetch ---
+                    with Vertical(classes="wizard-step", id=STEP_VIZ_LLM):
+                        yield Static("Viz Chat Model (Optional)", classes="step-title")
+                        yield Static(
+                            "Prefetch an on-device WebLLM model for `brainkm viz` Ask-your-brain.\n"
+                            "Weights go to ~/.cache/brainkm/webllm/. The browser needs\n"
+                            "Chrome/Edge + WebGPU; first Ask loads into GPU from your local cache.",
+                            classes="step-description",
+                        )
+                        with RadioSet(id="wizard-viz-llm-radio"):
+                            yield RadioButton(
+                                "Llama 3.2 1B — recommended (~1 GB)",
+                                value=True,
+                                id="radio-viz-1b",
+                            )
+                            yield RadioButton(
+                                "Llama 3.2 3B — best quality (~2 GB)",
+                                id="radio-viz-3b",
+                            )
+                            yield RadioButton(
+                                "SmolLM2 360M — lightest (~0.3 GB)",
+                                id="radio-viz-smol",
+                            )
+                        yield Static("", id="wizard-viz-llm-status")
+
+                    # --- Done ---
+                    with Vertical(classes="wizard-step", id=STEP_DONE):
+                        yield Static("Installation summary", classes="step-title")
+                        yield Static(
+                            "",
+                            id="wizard-done-description",
+                            classes="step-description",
+                        )
+                        with Horizontal(id="wizard-done-actions"):
+                            yield Button(
+                                "Start Brain",
+                                id="btn-wizard-start-serve",
+                                classes="-primary",
+                                disabled=True,
+                            )
+                        yield Static("", id="wizard-done-serve-status")
+                        yield Static("", id="wizard-done-next-steps", markup=False)
+                        yield Static(
+                            "Optional setup covers hardware, semantic search, distillation, "
+                            "CLI helpers, API key, graph sync and the visualization model.",
+                            id="wizard-extras-hint",
+                        )
+
+                yield Static("", id="wizard-summary", markup=False)
+                yield RichLogPanel(title="SETUP LOG", id="wizard-log")
 
             # --- Navigation buttons ---
             with Horizontal(id="wizard-nav"):
-                yield Button(bracket_label("Back"), id="btn-wizard-back", disabled=True)
-                yield Button(bracket_label("Run Step"), id="btn-wizard-run", classes="-primary")
-                yield Button(bracket_label("Skip"), id="btn-wizard-skip")
-                yield Button(bracket_label("Dashboard"), id="btn-wizard-finish", disabled=True)
+                yield Button("Back", id="btn-wizard-back", disabled=True)
+                yield Button("Run Step", id="btn-wizard-run", classes="-primary")
+                yield Button("Skip", id="btn-wizard-skip")
+                yield Button("Dashboard", id="btn-wizard-finish", disabled=True)
+                yield Button("Optional setup", id="btn-wizard-options")
+                yield Button("Log", id="btn-wizard-log")
         yield Footer()
 
     @property
@@ -390,7 +411,72 @@ class WizardScreen(Screen):
     def on_mount(self) -> None:
         self._update_step_visibility()
         self._check_project()
-        self._annotate_distill_radios()
+        self.query_one("#btn-wizard-run").focus()
+
+    def on_resize(self, event: events.Resize) -> None:
+        self.set_class(event.size.height < 32 or event.size.width < 104, "compact-wizard")
+        self._update_log_visibility()
+        if self.focused:
+            self.call_after_refresh(self.focused.scroll_visible, animate=False)
+
+    def action_close_log_or_dashboard(self) -> None:
+        if self._show_log:
+            self._show_log = False
+            self._update_log_visibility()
+            self.query_one("#btn-wizard-log").focus()
+        else:
+            self.action_switch_dashboard()
+
+    def _update_log_visibility(self) -> None:
+        self.log_panel.display = self._show_log
+        compact = self.has_class("compact-wizard")
+        self.query_one("#wizard-content").display = not (compact and self._show_log)
+        self.query_one("#wizard-summary").display = not compact and not self._show_log
+        self.query_one("#btn-wizard-log", Button).label = "Close log" if self._show_log else "Log"
+        for button in self.query("#wizard-nav Button"):
+            if button.id != "btn-wizard-log":
+                button.visible = not (compact and self._show_log)
+
+    def _update_summary(self) -> None:
+        apps = [
+            CLIENT_DISPLAY_NAMES[kind]
+            for kind, widget_id, _ in APP_CHECKBOXES
+            if self.query_one(f"#{widget_id}", Checkbox).value
+        ]
+        mode = "Shared HTTP" if len(apps) > 1 else "Automatic stdio" if apps else "Choose an app"
+        self.query_one("#wizard-summary", Static).update(
+            "SETUP PLAN\n\n"
+            + self._project_dir.name
+            + "\n\nAPPS\n\n"
+            + ("\n".join(apps) or "None selected")
+            + f"\n\nCONNECTION\n\n{mode}\n\nINSTALLATION\n\n{self._install_outcome.title()}"
+        )
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if isinstance(event.checkbox, AppPickCheckbox):
+            self._update_summary()
+            count = sum(
+                self.query_one(f"#{widget_id}", Checkbox).value
+                for _, widget_id, _ in APP_CHECKBOXES
+            )
+            self.query_one("#wizard-client-status", Static).update(
+                "Shared HTTP · Start Brain once for all selected apps."
+                if count > 1
+                else "Automatic stdio · Your app starts the brain."
+                if count
+                else "Select at least one coding app."
+            )
+
+    def _eligible_steps(self) -> list[str]:
+        return [
+            step
+            for step in STEPS
+            if (step != STEP_CLAUDE_CLI or "claude" in self._selected_apps)
+            and (
+                step != STEP_CURSOR_CLI
+                or (self._client == "cursor" and self._distill_mode == "cursor")
+            )
+        ]
 
     # ------------------------------------------------------------------
     # Step management
@@ -398,30 +484,30 @@ class WizardScreen(Screen):
 
     def _update_step_visibility(self) -> None:
         """Show only the active step; hide the rest."""
-        try:
-            progress = self.query_one("#wizard-progress", Static)
-            n = self._current_step + 1
-            progress.update(escape_markup(f"Step {n} of {len(STEPS)} — Set up your project brain"))
-        except Exception:
-            pass
-
-        for i, step_id in enumerate(STEPS):
-            try:
-                step = self.query_one(f"#{step_id}")
-            except Exception:
-                continue
-            if i == self._current_step:
-                step.display = True
-                step.styles.opacity = 1.0
-                active, _inactive = border_color_pair()
-                step.styles.border = ("solid", active)
-                step.add_class("wizard-step--active")
-            else:
-                step.display = False
-                step.styles.opacity = 1.0
-                _active, inactive = border_color_pair()
-                step.styles.border = ("solid", inactive)
-                step.remove_class("wizard-step--active")
+        eligible = self._eligible_steps()
+        active_step = STEPS[self._current_step]
+        progress = self.query_one("#wizard-progress", Static)
+        optional = active_step not in STAGES
+        if optional:
+            extras = [step for step in eligible if step not in STAGES]
+            progress.update(
+                f"Optional setup   /   {extras.index(active_step) + 1} of {len(extras)}"
+            )
+        else:
+            progress.update(
+                "    ".join(
+                    f"[bold underline]› {number} {label}[/]"
+                    if step == active_step
+                    else f"{number} {label}"
+                    for number, (step, label) in enumerate(STAGES.items(), 1)
+                )
+            )
+        self._show_log = False
+        self._update_log_visibility()
+        self._update_summary()
+        self.query_one("#wizard-content", VerticalScroll).scroll_home(animate=False, immediate=True)
+        for step_id in STEPS:
+            self.query_one(f"#{step_id}").display = step_id == active_step
 
         # Update nav buttons
         back_btn = self.query_one("#btn-wizard-back", Button)
@@ -431,45 +517,81 @@ class WizardScreen(Screen):
 
         back_btn.disabled = self._current_step == 0
         is_done = self._current_step >= len(STEPS) - 1
-        run_btn.disabled = is_done
+        resume = is_done and self._install_outcome not in {"installed", "verified"}
+        run_btn.label = RUN_LABELS[active_step]
+        options = self.query_one("#btn-wizard-options", Button)
+        existing = (self._project_dir / ".brain" / "config.json").is_file() and brain_db_path(
+            self._project_dir
+        ).is_file()
+        options.display = optional or (is_done and (not resume or existing))
+        options.label = "Summary" if optional else "Optional setup"
+        skip_btn.label = "Skip install" if active_step == STEP_INSTALL else "Skip"
+        for button in (run_btn, skip_btn, options):
+            button.styles.width = max(9, button.label.cell_length + 4)
+        if active_step == STEP_INSTALL:
+            mode = "Shared HTTP" if self._shared_mode else "Automatic stdio"
+            self.query_one("#wizard-plan", Static).update(
+                f"{self._project_dir.name}  ·  {mode}  ·  Auto observe on"
+            )
+        run_btn.display = not is_done or resume
+        run_btn.disabled = False
+        skip_btn.display = not is_done and active_step != STEP_PROJECT
         skip_btn.disabled = is_done
+        finish_btn.display = is_done
         finish_btn.disabled = not is_done
 
         if not is_done and STEPS[self._current_step] == STEP_SEMANTIC:
             self._refresh_semantic_step()
         if is_done:
             self._refresh_done_step()
+            (run_btn if resume else finish_btn).focus()
+        elif active_step == STEP_CLIENT:
+            self.query_one("#wizard-app-cursor").focus()
+        elif active_step == STEP_PROJECT:
+            run_btn.focus()
+        elif optional:
+            # Enter must not trigger the next download or CLI install by accident.
+            skip_btn.focus()
+        if active_step == STEP_DISTILL:
+            self._annotate_distill_radios()
 
     def _refresh_done_step(self) -> None:
         """Plain-language next steps + enable Start Brain when shared mode."""
-        shared = self._shared_mode
-        apps = list(self._selected_apps) or [self._client]
-        app_labels = " / ".join(CLIENT_DISPLAY_NAMES.get(a, a.title()) for a in apps)
-        client_tips = format_client_tips(apps)
-        try:
-            next_el = self.query_one("#wizard-done-next-steps", Static)
-            start_btn = self.query_one("#btn-wizard-start-serve", Button)
-            if shared:
-                next_el.update(
-                    "[bold]What to do when you code[/]\n"
-                    "1. Click [Start Brain] below (or once a day open a terminal and leave "
-                    "`brainkm serve` running).\n"
-                    f"2. Open {app_labels} as usual — they share the same memory.\n"
-                    "You do [not] need to start the brain for every chat — only once while you work."  # noqa: E501
-                    + client_tips
-                )
-                start_btn.disabled = False
-            else:
-                next_el.update(
-                    "[bold]What to do when you code[/]\n"
-                    "Just open your coding app and work. Memory starts automatically — "
-                    "no extra terminals, no serve command.\n"
-                    "Silent capture is on: useful decisions stick around without you clicking Remember."  # noqa: E501
-                    + client_tips
-                )
-                start_btn.disabled = True
-        except Exception:
-            pass
+        description = self.query_one("#wizard-done-description", Static)
+        next_el = self.query_one("#wizard-done-next-steps", Static)
+        start_btn = self.query_one("#btn-wizard-start-serve", Button)
+        installed = self._install_outcome in {"installed", "verified"}
+        self.query_one("#wizard-extras-hint").display = self.query_one(
+            "#btn-wizard-options"
+        ).display
+        self.query_one("#wizard-done-actions").display = installed and self._shared_mode
+        start_btn.display = installed and self._shared_mode
+        start_btn.disabled = not start_btn.display
+        if not installed:
+            message = {
+                "skipped": "Installation was skipped.",
+                "failed": "Installation failed.",
+                "pending": "Installation is still pending.",
+            }
+            description.update(message[self._install_outcome])
+            next_el.update("Choose Resume Setup to install the project brain.")
+            return
+
+        description.update(
+            "Project files and app wiring verified."
+            if self._install_outcome == "verified"
+            else "Project files installed. Run brainkm doctor to verify app wiring."
+        )
+        apps = self._selected_apps
+        app_labels = " / ".join(CLIENT_DISPLAY_NAMES[a] for a in apps)
+        if self._shared_mode:
+            instructions = (
+                f"Click [Start Brain], then open {app_labels}. "
+                "One running server serves every chat while you work."
+            )
+        else:
+            instructions = f"Open {app_labels}. Your app starts the brain automatically."
+        next_el.update(instructions + format_client_tips(apps))
 
     def _refresh_semantic_step(self) -> None:
         """Kick off a threaded Semantic Quality probe (never blocks the UI)."""
@@ -540,6 +662,11 @@ class WizardScreen(Screen):
             self.log_panel.log_warning(f"Semantic UI update failed: {exc}")
 
     def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
+        if event.radio_set.id == "wizard-distill-radio":
+            consent = self.query_one("#wizard-groq-consent", Checkbox)
+            consent.display = event.pressed.id == "radio-distill-groq"
+            if consent.display:
+                self.call_after_refresh(consent.scroll_visible, animate=False)
         if event.radio_set.id != "wizard-semantic-radio":
             return
         try:
@@ -554,12 +681,29 @@ class WizardScreen(Screen):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn_id = event.button.id or ""
+        if btn_id != "btn-wizard-log" and any(
+            worker.group == "wizard" and not worker.is_finished for worker in self.workers
+        ):
+            self.notify("Wait for the current operation to finish.", timeout=2)
+            return
         if btn_id == "btn-wizard-back":
             self._go_back()
         elif btn_id == "btn-wizard-run":
             self._run_current_step()
         elif btn_id == "btn-wizard-skip":
             self._skip_current_step()
+        elif btn_id == "btn-wizard-options":
+            self._current_step = STEPS.index(
+                STEP_DOCTOR if STEPS[self._current_step] == STEP_DONE else STEP_DONE
+            )
+            self._update_step_visibility()
+        elif btn_id == "btn-wizard-log":
+            self._show_log = not self._show_log
+            self._update_log_visibility()
+            if self._show_log:
+                self.log_panel.rich_log.focus()
+            else:
+                self.query_one("#wizard-content").focus()
         elif btn_id == "btn-wizard-finish":
             self.action_switch_dashboard()
         elif btn_id == "btn-wizard-start-serve":
@@ -586,6 +730,11 @@ class WizardScreen(Screen):
 
     def _skip_current_step(self) -> None:
         step = STEPS[self._current_step]
+        if step == STEP_CLIENT:
+            self._apply_client()
+            return
+        if step == STEP_INSTALL and self._install_outcome == "pending":
+            self._install_outcome = "skipped"
         if step == STEP_SEMANTIC:
             self.log_panel.log_info("Skipped semantic quality — hashing remains default")
             try:
@@ -622,34 +771,33 @@ class WizardScreen(Screen):
             except Exception:
                 pass
         self._advance()
-        self._maybe_skip_claude_cli_step()
-
-    def _maybe_skip_claude_cli_step(self) -> None:
-        """Auto-advance past the optional Claude Code CLI step when not selected."""
-        if (
-            "claude" not in self._selected_apps
-            and self._current_step < len(STEPS)
-            and STEPS[self._current_step] == STEP_CLAUDE_CLI
-        ):
-            self.log_panel.log_info(
-                "Skipping Claude Code CLI step — Claude Code is not among the selected apps"
-            )
-            self._advance()
 
     def _advance(self) -> None:
-        if self._current_step < len(STEPS) - 1:
-            self._current_step += 1
-            self._update_step_visibility()
+        self._move_step(1)
 
     def _go_back(self) -> None:
-        if self._current_step > 0:
-            self._current_step -= 1
+        self._move_step(-1)
+
+    def _move_step(self, amount: int) -> None:
+        eligible = self._eligible_steps()
+        current = STEPS[self._current_step]
+        if current in STAGES:
+            eligible = list(STAGES)
+        elif current == STEP_DOCTOR and amount < 0:
+            eligible = [STEP_DONE, STEP_DOCTOR]
+        index = eligible.index(current) + amount
+        if 0 <= index < len(eligible):
+            self._current_step = STEPS.index(eligible[index])
             self._update_step_visibility()
 
     def _run_current_step(self) -> None:
         step = STEPS[self._current_step]
+        if step == STEP_DONE and self._install_outcome not in {"installed", "verified"}:
+            self._current_step = STEPS.index(STEP_INSTALL)
+            self._update_step_visibility()
+            return
         runners = {
-            STEP_PROJECT: self._check_project,
+            STEP_PROJECT: self._advance,
             STEP_CLIENT: self._apply_client,
             STEP_INSTALL: self._run_install,
             STEP_DOCTOR: self._run_doctor,
@@ -673,11 +821,13 @@ class WizardScreen(Screen):
         """Step 1: Check if .brain/ exists; note already-wired apps for step 2."""
         brain_dir = self._project_dir / ".brain"
         status = self.query_one("#wizard-project-status", Static)
-        if brain_dir.is_dir():
-            status.update("[bold yellow]● .brain/ already exists — will update existing config[/]")
-            self.log_panel.log_warning(".brain/ directory found — will update, not overwrite")
+        if (brain_dir / "config.json").is_file():
+            status.update("[bold bright_yellow]● Existing project settings will be updated[/]")
+            self.log_panel.log_warning("Existing project settings found.")
+        elif brain_dir.is_dir():
+            status.update("Existing .brain/ directory · Install will create config.json.")
         else:
-            status.update("[dim]● .brain/ will be created[/]")
+            status.update("● .brain/ will be created")
             self.log_panel.log_info(f"Project directory: {self._project_dir}")
         if self._detected_apps:
             apps = ", ".join(self._detected_apps)
@@ -690,7 +840,6 @@ class WizardScreen(Screen):
                 client_status.update(f"[dim]Pre-selected from disk: {apps} — {mode}[/]")
             except Exception:
                 pass
-        self._advance()
 
     def _apply_client(self) -> None:
         """Step 2: Which coding apps — checkboxes; shared mode if 2+."""
@@ -703,12 +852,13 @@ class WizardScreen(Screen):
             except Exception:
                 continue
         if not selected:
-            selected = ["cursor"]
-            try:
-                self.query_one("#wizard-app-cursor", AppPickCheckbox).value = True
-            except Exception:
-                pass
+            status = self.query_one("#wizard-client-status", Static)
+            status.update("Select at least one coding app.")
+            return
 
+        if selected != self._selected_apps:
+            self._install_outcome = "pending"
+            self.query_one("#wizard-done-serve-status", Static).update("")
         self._selected_apps = selected
         self._client = selected[0]
         self._shared_mode = len(selected) > 1
@@ -717,7 +867,8 @@ class WizardScreen(Screen):
             status = self.query_one("#wizard-client-status", Static)
             apps = ", ".join(selected)
             mode = "shared brain" if self._shared_mode else "simple (one app)"
-            status.update(f"[bold green]● Apps: {apps}[/] — {mode}")
+            status.update(f"[bold bright_green]● Apps: {apps}[/] — {mode}")
+            self.query_one("#wizard-install-status", Static).update("")
             desc = self.query_one("#wizard-install-description", Static)
             desc.update(format_install_description(selected, shared=self._shared_mode))
         except Exception:
@@ -728,6 +879,11 @@ class WizardScreen(Screen):
     def _run_install(self) -> None:
         mode = "shared HTTP" if self._shared_mode else "simple"
         self.log_panel.log_info(f"Setting up brain ({mode}) for {', '.join(self._selected_apps)}…")
+        for name in ("back", "run", "skip"):
+            self.query_one(f"#btn-wizard-{name}", Button).disabled = True
+        self.query_one("#wizard-install-status", Static).update(
+            "Installing and checking app wiring…"
+        )
         self._do_install()
 
     @work(thread=True, group="wizard", exit_on_error=False)
@@ -735,8 +891,9 @@ class WizardScreen(Screen):
         from brainkm.services.config_loader import load_brain_config, save_brain_config
         from brainkm.services.connect import run_connect
         from brainkm.services.install import run_install
+        from brainkm.services.mcp_doctor import inspect_client_status
 
-        apps = list(self._selected_apps) or ["cursor"]
+        apps = list(self._selected_apps)
         primary = apps[0]
         shared = len(apps) > 1
         try:
@@ -793,11 +950,18 @@ class WizardScreen(Screen):
                 "client": primary,
                 "shared": shared,
             }
+        verified = brain_db_path(self._project_dir).is_file() and all(
+            status.transport == transport
+            and status.hooks_present
+            and (not shared or status.has_bearer)
+            for status in (inspect_client_status(self._project_dir, app) for app in apps)
+        )
         return {
             "step": STEP_INSTALL,
             "client": primary,
             "apps": apps,
             "shared": shared,
+            "verified": verified,
             "project_dir": str(result.project_dir),
             "files_written": [str(p) for p in result.files_written] + connect_notes,
             "files_skipped": [str(p) for p in result.files_skipped],
@@ -937,7 +1101,8 @@ class WizardScreen(Screen):
             self._distill_mode = "rules"
 
         self.log_panel.log_info(f"Selected distill mode: {self._distill_mode}")
-        self._do_apply_distill()
+        consent = self.query_one("#wizard-groq-consent", Checkbox).value
+        self._do_apply_distill(consent)
 
     def _run_cursor_cli(self) -> None:
         """Optional Agent CLI upgrade — only for Cursor client + cursor distill."""
@@ -1054,7 +1219,7 @@ class WizardScreen(Screen):
             return {"step": STEP_CLAUDE_CLI, "error": str(exc)}
 
     @work(thread=True, group="wizard", exit_on_error=False)
-    def _do_apply_distill(self) -> dict[str, Any]:
+    def _do_apply_distill(self, consent: bool) -> dict[str, Any]:
         import json
 
         from brainkm.services.config_loader import config_path
@@ -1067,8 +1232,7 @@ class WizardScreen(Screen):
         capture = cfg.setdefault("capture", {})
         capture["distill_mode"] = self._distill_mode
         if self._distill_mode == "groq":
-            # Wizard selection is explicit consent that transcripts may leave the machine.
-            capture["cloud_distill_acknowledged"] = True
+            capture["cloud_distill_acknowledged"] = consent
         cp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
         return {"step": STEP_DISTILL, "mode": self._distill_mode}
 
@@ -1226,6 +1390,10 @@ class WizardScreen(Screen):
             group = event.worker.group or ""
             if group in {"wizard", "wizard-semantic"}:
                 self.log_panel.log_error(f"Step failed: {event.worker.error}")
+                if group == "wizard" and STEPS[self._current_step] == STEP_INSTALL:
+                    self._handle_wizard_result(
+                        {"step": STEP_INSTALL, "error": str(event.worker.error)}
+                    )
             return
         if event.state != WorkerState.SUCCESS:
             return
@@ -1278,10 +1446,14 @@ class WizardScreen(Screen):
 
         if step == STEP_INSTALL:
             if result.get("error"):
+                self._update_step_visibility()
+                self._install_outcome = "failed"
+                self._update_summary()
                 self.log_panel.log_error(f"Install failed: {result['error']}")
                 status = self.query_one("#wizard-install-status", Static)
-                status.update(f"[bold red]✗ {escape_markup(str(result['error']))}[/]")
+                status.update(f"[bold bright_red]✗ {escape_markup(str(result['error']))}[/]")
                 return
+            self._install_outcome = "verified" if result.get("verified") else "installed"
             self._shared_mode = bool(result.get("shared", self._shared_mode))
             if result.get("apps"):
                 self._selected_apps = list(result["apps"])
@@ -1295,7 +1467,7 @@ class WizardScreen(Screen):
             status = self.query_one("#wizard-install-status", Static)
             apps = ", ".join(result.get("apps") or [result.get("client", self._client)])
             mode = "shared" if self._shared_mode else "simple"
-            status.update(f"[bold green]✓ Brain ready[/] ({mode}: {apps})")
+            status.update(f"Installation {self._install_outcome} ({mode}: {apps})")
             installed_apps = list(result.get("apps") or [result.get("client") or self._client])
             if "claude" in installed_apps:
                 self.log_panel.log_info(
@@ -1317,17 +1489,18 @@ class WizardScreen(Screen):
             status = self.query_one("#wizard-done-serve-status", Static)
             if result.get("error"):
                 self.log_panel.log_error(str(result["error"]))
-                status.update(f"[bold red]✗ {escape_markup(str(result['error']))}[/]")
+                status.update(f"[bold bright_red]✗ {escape_markup(str(result['error']))}[/]")
                 return
             if result.get("running"):
                 self.log_panel.log_success("Shared brain is running")
                 status.update(
-                    f"[bold green]✓ Brain running[/] ({escape_markup(str(result.get('url', '')))})"
+                    "[bold bright_green]✓ Brain running[/] "
+                    f"({escape_markup(str(result.get('url', '')))})"
                 )
             else:
                 self.log_panel.log_warning(f"Brain not reachable yet: {result.get('detail', '')}")
                 status.update(
-                    "[bold yellow]● Started but not healthy yet — wait a few seconds "
+                    "[bold bright_yellow]● Started but not healthy yet — wait a few seconds "
                     "or check Dashboard[/]"
                 )
             return
@@ -1336,14 +1509,14 @@ class WizardScreen(Screen):
             if result.get("error"):
                 self.log_panel.log_error(f"Doctor failed: {result['error']}")
                 status = self.query_one("#wizard-doctor-status", Static)
-                status.update(f"[bold red]✗ {escape_markup(str(result['error']))}[/]")
+                status.update(f"[bold bright_red]✗ {escape_markup(str(result['error']))}[/]")
             else:
                 for line in result.get("formatted", "").strip().splitlines():
                     self.log_panel.log_plain(line)
                 status = self.query_one("#wizard-doctor-status", Static)
                 recommended = escape_markup(str(result.get("recommended", "?")))
                 reachable = result.get("reachable", False)
-                state = "[bold green]●[/]" if reachable else "[bold red]●[/]"
+                state = "[bold bright_green]●[/]" if reachable else "[bold bright_red]●[/]"
                 status.update(
                     f"{state} Ollama {'reachable' if reachable else 'unreachable'} "
                     f"| Recommended: [bold]{recommended}[/]"
@@ -1354,7 +1527,7 @@ class WizardScreen(Screen):
             status = self.query_one("#wizard-semantic-status", Static)
             if result.get("error"):
                 self.log_panel.log_error(str(result["error"]))
-                status.update(f"[bold yellow]● {escape_markup(str(result['error']))}[/]")
+                status.update(f"[bold bright_yellow]● {escape_markup(str(result['error']))}[/]")
                 # Advance anyway — T0 remains usable.
                 self._advance()
                 return
@@ -1362,7 +1535,7 @@ class WizardScreen(Screen):
                 self.log_panel.log_warning(str(result["warning"]))
             self.log_panel.log_success(f"Semantic enabled (rerank={result.get('rerank', False)})")
             status.update(
-                f"[bold green]✓ MiniLM enabled[/] "
+                f"[bold bright_green]✓ MiniLM enabled[/] "
                 f"(rerank={'on' if result.get('rerank') else 'off'})"
             )
             self._advance()
@@ -1370,24 +1543,13 @@ class WizardScreen(Screen):
         elif step == STEP_DISTILL:
             self.log_panel.log_success(f"Distill mode set to: {result.get('mode', '?')}")
             self._advance()
-            # Agent CLI is only an upgrade for Cursor client + cursor distill.
-            if (
-                (self._distill_mode != "cursor" or self._client != "cursor")
-                and self._current_step < len(STEPS)
-                and STEPS[self._current_step] == STEP_CURSOR_CLI
-            ):
-                self.log_panel.log_info(
-                    "Skipping Agent CLI step — requires client=cursor and distill_mode=cursor"
-                )
-                self._advance()
-            self._maybe_skip_claude_cli_step()
 
         elif step == STEP_CURSOR_CLI:
             if result.get("error"):
                 self.log_panel.log_warning(f"Cursor agent CLI step: {result['error']}")
                 status = self.query_one("#wizard-cursor-cli-status", Static)
                 status.update(
-                    f"[bold yellow]● {escape_markup(str(result['error']))}[/] "
+                    f"[bold bright_yellow]● {escape_markup(str(result['error']))}[/] "
                     "— heuristic distill still works"
                 )
             else:
@@ -1398,21 +1560,20 @@ class WizardScreen(Screen):
                 status = self.query_one("#wizard-cursor-cli-status", Static)
                 if result.get("found"):
                     path = escape_markup(str(result.get("bin_path", "?")))
-                    status.update(f"[bold green]✓ Agent CLI ready[/] ({path})")
+                    status.update(f"[bold bright_green]✓ Agent CLI ready[/] ({path})")
                 else:
                     err = result.get("install_error") or "not found after install"
                     status.update(
-                        f"[bold yellow]● Agent CLI unavailable[/] "
+                        f"[bold bright_yellow]● Agent CLI unavailable[/] "
                         f"({escape_markup(str(err))}) — heuristic distill still works"
                     )
             self._advance()
-            self._maybe_skip_claude_cli_step()
 
         elif step == STEP_CLAUDE_CLI:
             if result.get("error"):
                 self.log_panel.log_warning(f"Claude Code CLI step: {result['error']}")
                 status = self.query_one("#wizard-claude-cli-status", Static)
-                status.update(f"[bold yellow]● {escape_markup(str(result['error']))}[/]")
+                status.update(f"[bold bright_yellow]● {escape_markup(str(result['error']))}[/]")
             else:
                 if result.get("installed"):
                     self.log_panel.log_info("Ran: npm install -g @anthropic-ai/claude-code")
@@ -1421,11 +1582,11 @@ class WizardScreen(Screen):
                 status = self.query_one("#wizard-claude-cli-status", Static)
                 if result.get("found"):
                     path = escape_markup(str(result.get("bin_path", "?")))
-                    status.update(f"[bold green]✓ Claude Code CLI ready[/] ({path})")
+                    status.update(f"[bold bright_green]✓ Claude Code CLI ready[/] ({path})")
                 else:
                     err = result.get("install_error") or "not found after install"
                     status.update(
-                        f"[bold yellow]● Claude Code CLI unavailable[/] "
+                        f"[bold bright_yellow]● Claude Code CLI unavailable[/] "
                         f"({escape_markup(str(err))}) — install manually, then run "
                         "`brainkm doctor`"
                     )
@@ -1435,16 +1596,16 @@ class WizardScreen(Screen):
             if result.get("error"):
                 self.log_panel.log_error(f"API key verification failed: {result['error']}")
                 status = self.query_one("#wizard-apikey-status", Static)
-                status.update(f"[bold red]✗ {escape_markup(str(result['error']))}[/]")
+                status.update(f"[bold bright_red]✗ {escape_markup(str(result['error']))}[/]")
             else:
                 reachable = result.get("reachable", False)
                 status = self.query_one("#wizard-apikey-status", Static)
                 if reachable:
                     masked = escape_markup(str(result.get("masked", "?")))
-                    status.update(f"[bold green]✓ Groq reachable[/] (key: {masked})")
+                    status.update(f"[bold bright_green]✓ Groq reachable[/] (key: {masked})")
                     self.log_panel.log_success("Groq API key verified and reachable")
                 else:
-                    status.update("[bold yellow]● Key saved but Groq unreachable[/]")
+                    status.update("[bold bright_yellow]● Key saved but Groq unreachable[/]")
                     self.log_panel.log_warning("Groq API key saved but endpoint unreachable")
             self._advance()
 
@@ -1452,12 +1613,14 @@ class WizardScreen(Screen):
             if result.get("error"):
                 self.log_panel.log_warning(f"Graph sync skipped: {result['error']}")
                 status = self.query_one("#wizard-graph-status", Static)
-                status.update(f"[bold yellow]● Skipped: {escape_markup(str(result['error']))}[/]")
+                status.update(
+                    f"[bold bright_yellow]● Skipped: {escape_markup(str(result['error']))}[/]"
+                )
             else:
                 node_count = result.get("node_count", 0)
                 self.log_panel.log_success(f"Graph synced: {node_count} code nodes")
                 status = self.query_one("#wizard-graph-status", Static)
-                status.update(f"[bold green]✓ {node_count} code nodes imported[/]")
+                status.update(f"[bold bright_green]✓ {node_count} code nodes imported[/]")
             self._advance()
 
         elif step == STEP_VIZ_LLM:
@@ -1466,12 +1629,12 @@ class WizardScreen(Screen):
             if result.get("error"):
                 self.log_panel.log_warning(f"WebLLM prefetch: {result['error']}")
                 status.update(
-                    f"[bold yellow]● Prefetch failed[/] ({model_id}) — "
+                    f"[bold bright_yellow]● Prefetch failed[/] ({model_id}) — "
                     "Ask can still download in-browser later"
                 )
             elif result.get("already_cached"):
                 self.log_panel.log_success(f"Already cached: {result.get('cache_dir')}")
-                status.update(f"[bold green]✓ Already cached[/] {model_id}")
+                status.update(f"[bold bright_green]✓ Already cached[/] {model_id}")
             else:
                 mb = int(result.get("bytes_downloaded", 0)) / (1024 * 1024)
                 self.log_panel.log_success(
@@ -1479,7 +1642,7 @@ class WizardScreen(Screen):
                     f"({mb:.0f} MB) → {result.get('cache_dir')}"
                 )
                 status.update(
-                    f"[bold green]✓ Prefetched[/] {model_id} "
+                    f"[bold bright_green]✓ Prefetched[/] {model_id} "
                     f"({result.get('files_downloaded', 0)} files)"
                 )
             self._advance()

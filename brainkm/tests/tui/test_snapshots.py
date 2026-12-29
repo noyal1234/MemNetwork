@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from brainkm.tui.app import BrainkmConfigureApp
+from brainkm.tui.screens.config_editor import ConfigEditorScreen
 from brainkm.tui.screens.dashboard import DashboardScreen
 
 
@@ -46,6 +47,11 @@ def _stable_tui_log_time(monkeypatch: pytest.MonkeyPatch) -> None:
         screen._render_review_status([])
 
     monkeypatch.setattr(DashboardScreen, "action_refresh", refresh)
+    monkeypatch.setattr(
+        ConfigEditorScreen,
+        "_load_distill_status",
+        lambda screen: screen._apply_distill_status({"line": "Distill readiness: rules OK"}),
+    )
 
 
 async def _pause(pilot) -> None:
@@ -70,6 +76,7 @@ def test_snapshot_config(snap_compare, tui_project: Path) -> None:
         await pilot.pause()
         pilot.app.sub_title = "/tmp/brainkm-tui-snapshot"
         await pilot.press("c")
+        await pilot.app.workers.wait_for_complete()
         await pilot.pause()
 
     assert snap_compare(
@@ -97,6 +104,9 @@ def test_snapshot_wizard(snap_compare, tmp_path: Path) -> None:
     async def go(pilot) -> None:
         await pilot.pause()
         pilot.app.sub_title = "/tmp/brainkm-wizard-snapshot"
+        pilot.app.screen.query_one("#wizard-project-path").update(
+            "Project: /tmp/brainkm-wizard-snapshot"
+        )
         await pilot.pause()
 
     assert snap_compare(

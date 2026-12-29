@@ -1,5 +1,7 @@
 # Benchmarks
 
+See the [routing replay and scoring corrections](benchmarks/routing-replay.md) for the before/after comparison. On an empty project, `compare`, `token --live` and live `task` now intentionally fail. Use `task --fixture-only` for a seeded control.
+
 Product-grade evaluation for brainkm retrieval quality, task success, and latency.
 Regenerate on release (local — CI deferred while the repo is private):
 

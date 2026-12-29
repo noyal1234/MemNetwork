@@ -3,102 +3,82 @@
    Cyber-Industrial (DESIGN.md) — violet/obsidian, true red errors
    ────────────────────────────────────────────────────────────────── */
 
-/* === Design tokens (dark theme — default) === */
-
-$primary: #d2bbff;
-$primary-container: #7c3aed;
-$primary-muted: #5a00c6;
-$primary-light: #d2bbff;
-$success: #4ae176;
-$warning: #ffb95f;
-$accent: #FFB000;
-$error: #ef4444;
-$surface: #15121b;
-$surface-alt: #1d1a24;
-$surface-container: #221e28;
-$surface-high: #2c2833;
-$text: #e8dfee;
-/* Farther from $text so labels/secondary copy read as hierarchy. */
-$text-muted: #9a91a8;
-$outline: #958da1;
-$border: #4a4455;
-
 /* === Global === */
 
 Screen {
-    background: $surface;
-    color: $text;
+    background: $bk-surface;
+    color: $bk-text;
 }
 
 /* === Header === */
 
 Header {
-    background: $surface;
-    color: $primary;
+    background: $bk-surface;
+    color: $bk-primary;
     text-style: bold;
     /* height must leave room for content: solid border eats 1 row */
     height: 2;
-    border-bottom: solid $border;
+    border-bottom: solid $bk-border;
 }
 
 /* === Footer === */
 
 Footer {
-    background: $surface;
-    color: $outline;
+    background: $bk-surface;
+    color: $bk-outline;
     /* Same pitfall as compact Buttons: default height:1 + border
        eats the only row and blanks the keybinding helper line. */
     height: 2;
-    border-top: solid $border;
+    border-top: solid $bk-border;
 }
 
 FooterKey {
     background: transparent;
-    color: $outline;
+    color: $bk-outline;
 }
 
 FooterKey > .footer-key--key {
-    color: $primary;
+    color: $bk-primary;
     text-style: bold;
 }
 
 FooterKey > .footer-key--description {
-    color: $text-muted;
+    color: $bk-text-muted;
 }
 
 FooterKey:hover {
-    color: $primary;
-    background: $surface-high;
+    color: $bk-primary;
+    background: $bk-surface-high;
 }
 
 FooterKey.-highlight {
-    background: $success;
-    color: $surface;
+    background: $bk-success;
+    color: $bk-surface;
     text-style: bold;
 }
 
 Footer > .footer--highlight {
-    background: $success;
-    color: $surface;
+    background: $bk-success;
+    color: $bk-surface;
 }
 
 /* === Status panels === */
 
 .status-panel {
-    border: round $border;
+    border: round $bk-border;
     padding: 1 1;
     margin: 0 0 1 0;
-    background: $surface-alt;
+    background: $bk-surface-alt;
     height: auto;
 }
 
 .status-panel:focus-within {
-    border: round $primary;
+    border: round $bk-primary;
 }
 
 .status-panel.emphasized {
-    border: round $primary-container;
-    background: $surface-high;
+    border: round $bk-primary-container;
+    background: $bk-surface-high;
 }
 
 .status-panel.-loading {
@@ -107,7 +87,7 @@ Footer > .footer--highlight {
 
 .status-panel .panel-title {
     text-style: bold;
-    color: $primary;
+    color: $bk-primary;
     margin-bottom: 1;
     height: 1;
 }
@@ -120,7 +100,7 @@ Footer > .footer--highlight {
 
 .status-panel .status-label {
     width: 15;
-    color: $text-muted;
+    color: $bk-text-muted;
     text-wrap: nowrap;
     overflow-x: hidden;
     text-overflow: ellipsis;
@@ -141,27 +121,27 @@ Footer > .footer--highlight {
 }
 
 .status-panel .value--ok {
-    color: $success;
+    color: $bk-success;
     text-style: bold;
 }
 
 .status-panel .value--warning {
-    color: $warning;
+    color: $bk-warning;
     text-style: bold;
 }
 
 .status-panel .value--accent {
-    color: $accent;
+    color: $bk-accent;
     text-style: bold;
 }
 
 .status-panel .value--error {
-    color: $error;
+    color: $bk-error;
     text-style: bold;
 }
 
 .status-panel .value--muted {
-    color: $text-muted;
+    color: $bk-text-muted;
 }
 
 .status-panel .panel-actions {
@@ -192,10 +172,10 @@ Footer > .footer--highlight {
     min-height: 1;
     margin: 0 0 1 0;
     padding: 0 1;
-    color: $error;
+    color: $bk-error;
     text-style: bold;
-    background: $surface-high;
-    border: solid $error;
+    background: $bk-surface-high;
+    border: solid $bk-error;
 }
 
 #rate-limit-banner.visible {
@@ -222,6 +202,18 @@ Footer > .footer--highlight {
     height: auto;
     min-height: 0;
     margin: 0 0 1 0;
+}
+
+.compact-dashboard #dashboard-body {
+    layout: vertical;
+    min-height: 0;
+}
+
+.compact-dashboard #status-sidebar,
+.compact-dashboard #dashboard-main {
+    width: 100%;
+    min-height: 0;
+    padding: 0;
 }
 
 /* Compact stacked Start / Restart / Stop — fits narrow sidebar.
@@ -301,8 +293,8 @@ Footer > .footer--highlight {
 #graph-section {
     layout: vertical;
     height: auto;
-    border: solid $border;
-    background: $surface-alt;
+    border: solid $bk-border;
+    background: $bk-surface-alt;
     padding: 1 1;
     margin: 0 0 1 0;
 }
@@ -315,7 +307,7 @@ Footer > .footer--highlight {
 
 #graph-section .section-title {
     text-style: bold;
-    color: $success;
+    color: $bk-success;
     width: 1fr;
 }
 
@@ -348,8 +340,8 @@ Footer > .footer--highlight {
 #mcp-doctor-section {
     layout: vertical;
     height: auto;
-    border: solid $border;
-    background: $surface-alt;
+    border: solid $bk-border;
+    background: $bk-surface-alt;
     padding: 1 1;
     margin: 0 0 1 0;
 }
@@ -362,7 +354,7 @@ Footer > .footer--highlight {
 
 #mcp-doctor-section .section-title {
     text-style: bold;
-    color: $primary;
+    color: $bk-primary;
     width: 1fr;
 }
 
@@ -397,8 +389,8 @@ Footer > .footer--highlight {
     layout: vertical;
     height: auto;
     min-height: 12;
-    border: solid $border;
-    background: $surface-alt;
+    border: solid $bk-border;
+    background: $bk-surface-alt;
     padding: 0;
     margin: 0;
 }
@@ -413,22 +405,20 @@ Footer > .footer--highlight {
 }
 
 #review-section .review-header {
-    layout: horizontal;
-    height: 1;
-    background: $surface-high;
+    height: auto;
+    background: $bk-surface-high;
     padding: 0 1;
 }
 
 #review-section .review-title {
     text-style: bold;
-    color: $text-muted;
-    width: 1fr;
+    color: $bk-text-muted;
+    width: 100%;
 }
 
 #review-section .review-hint {
-    color: $warning;
-    text-align: right;
-    width: auto;
+    color: $bk-warning;
+    width: 100%;
 }
 
 #review-section #review-table {
@@ -438,7 +428,7 @@ Footer > .footer--highlight {
 }
 
 #review-table .review-empty {
-    color: $text-muted;
+    color: $bk-text-muted;
     height: 1;
     padding: 1 0;
     text-align: left;
@@ -451,8 +441,8 @@ Footer > .footer--highlight {
 /* === Rich log panel === */
 
 .rich-log-panel {
-    border: solid $border;
-    background: $surface-alt;
+    border: solid $bk-border;
+    background: $bk-surface-alt;
     margin: 1 0;
     padding: 0 1 1 1;
     height: 1fr;
@@ -461,7 +451,7 @@ Footer > .footer--highlight {
 
 .rich-log-panel .log-title {
     text-style: bold;
-    color: $primary;
+    color: $bk-primary;
     height: 1;
     padding: 0 0 1 0;
 }
@@ -469,8 +459,8 @@ Footer > .footer--highlight {
 .rich-log-panel RichLog {
     height: 1fr;
     min-height: 10;
-    background: $surface;
-    color: $text;
+    background: $bk-surface;
+    color: $bk-text;
     border: none;
 }
 
@@ -502,8 +492,8 @@ Footer > .footer--highlight {
 }
 
 .config-section {
-    border: solid $border;
-    background: $surface-alt;
+    border: solid $bk-border;
+    background: $bk-surface-alt;
     padding: 1 2;
     margin: 1 0;
     height: auto;
@@ -512,7 +502,7 @@ Footer > .footer--highlight {
 
 .config-section .section-title {
     text-style: bold;
-    color: $primary;
+    color: $bk-primary;
     margin-bottom: 1;
 }
 
@@ -532,7 +522,7 @@ Footer > .footer--highlight {
 .config-field Label {
     width: 28;
     padding: 1 1 0 0;
-    color: $text;
+    color: $bk-text;
 }
 
 .config-field-row Input,
@@ -553,7 +543,7 @@ Footer > .footer--highlight {
 }
 
 .field-help {
-    color: $text-muted;
+    color: $bk-text-muted;
     height: auto;
     margin: 0 0 0 28;
 }
@@ -564,67 +554,80 @@ Footer > .footer--highlight {
 }
 
 .validation-ok {
-    color: $success;
+    color: $bk-success;
     text-style: bold;
     margin: 1 0;
 }
 
 .validation-error {
-    color: $error;
+    color: $bk-error;
     margin: 1 0;
 }
 
 #config-buttons {
-    /* height 4 = 3 for Buttons + 1 eaten by border-top (same Header/Footer pitfall). */
-    height: 4;
+    height: 3;
     width: 100%;
     layout: horizontal;
     padding: 0 2;
-    background: $surface;
-    border-top: solid $border;
+    background: $bk-surface;
+    align-vertical: middle;
 }
 
 #config-buttons Button {
-    margin: 0 1;
+    margin: 0 1 0 0;
+    border: none;
+    height: 1;
     min-width: 12;
 }
 
 /* === Actions screen === */
 
-#actions-container {
-    layout: vertical;
-    padding: 1 2;
-    height: 1fr;
+#actions-container { padding: 0 2; height: 1fr; }
+#action-groups { height: 1; margin-bottom: 1; }
+#action-groups Button, #action-buttons Button {
+    height: 1; border: none; padding: 0 1; min-width: 0;
+    background: $bk-surface-high; color: $bk-text;
 }
-
-.action-buttons-row {
-    layout: horizontal;
-    height: auto;
-    margin: 0 0 1 0;
+#action-buttons Button {
+    width: 100%; content-align: left middle; text-align: left; background: $bk-surface-alt;
 }
-
-.action-buttons-row Button {
-    width: 1fr;
-    height: 3;
-    margin: 0 1 0 0;
+#action-buttons #btn-uninstall { color: $bk-error; }
+#action-groups Button:hover, #action-buttons Button:hover { background: $bk-surface-high; }
+#action-groups Button:focus, #action-buttons Button:focus, #action-buttons #btn-uninstall:focus {
+    background: $bk-primary-container; color: $bk-focus-text; text-style: bold underline;
 }
-
-#action-log {
-    height: 1fr;
-    min-height: 12;
+#action-workspace { height: 1fr; margin-bottom: 1; }
+#action-picker, #action-log {
+    border: round $bk-border; background: $bk-surface-alt; padding: 0 1; height: 1fr;
 }
+#action-picker { width: 31; margin-right: 1; }
+#action-buttons { height: auto; }
+.action-heading { color: $bk-primary; text-style: bold; margin: 1 0; height: 1; }
+#action-log { width: 1fr; margin: 0; min-height: 0; }
+#action-log .log-title { padding: 0; margin: 1 0; }
+#action-log RichLog { min-height: 0; background: $bk-surface-alt; padding: 0; }
+#action-picker:focus-within, #action-log:focus-within { border: round $bk-primary; }
+.compact-actions #actions-container { padding: 0 1; }
+.compact-actions #action-groups { margin: 0; }
+.compact-actions #action-workspace { layout: vertical; margin: 0; }
+.compact-actions #action-picker { width: 100%; height: 2fr; margin: 0; }
+.compact-actions #action-log { width: 100%; height: 3fr; }
+.compact-actions .action-heading, .compact-actions #action-log .log-title { margin: 0; }
 
 /* === Wizard screen === */
 
 #wizard-container {
     layout: vertical;
     height: 1fr;
-    padding: 1 2;
-    overflow-y: auto;
+    padding: 0 2;
+}
+
+#wizard-content {
+    height: 1fr;
 }
 
 .wizard-progress {
-    color: $text-muted;
+    color: $bk-text-muted;
     height: 1;
     margin-bottom: 1;
 }
@@ -633,31 +636,41 @@ Footer > .footer--highlight {
     /* Keep padding small: border + large padding can leave 0 content rows
        (same pitfall as Header/Footer height:1 + border). */
     height: auto;
-    border: round $border;
-    background: $surface-alt;
+    border: round $bk-border;
+    background: $bk-surface-alt;
     padding: 1 2;
     margin: 0 0 1 0;
 }
 
-.wizard-step.wizard-step--active {
-    background: $surface-high;
-    border: round $primary-container;
-}
-
 .wizard-step .step-title {
     text-style: bold;
-    color: $primary;
+    color: $bk-primary;
     height: 1;
     margin-bottom: 0;
 }
 
 .wizard-step .step-description {
-    color: $text-muted;
+    color: $bk-text-muted;
     height: auto;
     margin-bottom: 1;
 }
 
 /* App multi-select: aligned cards + radio-style ○/● (AppPickCheckbox) */
+.compact-wizard #wizard-app-list .app-pick {
+    height: 1;
+    border: none;
+    margin: 0;
+}
+
+.compact-wizard .wizard-step {
+    padding: 0 1;
+    margin: 0;
+}
+
+.compact-wizard .wizard-progress {
+    margin-bottom: 0;
+}
+
 #wizard-app-list {
     layout: vertical;
     width: 100%;
@@ -671,51 +684,44 @@ Footer > .footer--highlight {
     height: 3;
     margin: 0 0 1 0;
     padding: 0 2;
-    border: tall $border;
-    background: $surface;
-    color: $text;
+    border: tall $bk-border;
+    background: $bk-surface;
+    color: $bk-text;
 }
 
 #wizard-app-list .app-pick:focus {
-    border: tall $primary;
-    background: $surface-high;
+    border: tall $bk-primary;
+    background: $bk-surface-high;
 }
 
 #wizard-app-list .app-pick.-on {
-    border: tall $success;
-    background: $surface-container;
+    border: tall $bk-success;
+    background: $bk-surface-container;
 }
 
 #wizard-app-list .app-pick > .toggle--button {
-    color: $outline;
-    background: $surface;
+    color: $bk-outline;
+    background: $bk-surface;
     text-style: bold;
 }
 
 #wizard-app-list .app-pick.-on > .toggle--button {
-    color: $success;
-    background: $surface-container;
+    color: $bk-success;
+    background: $bk-surface-container;
     text-style: bold;
 }
 
 #wizard-app-list .app-pick > .toggle--label {
-    color: $text;
+    color: $bk-text;
 }
 
 #wizard-app-list .app-pick.-on > .toggle--label {
-    color: $text;
+    color: $bk-text;
     text-style: bold;
 }
 
 #wizard-app-list .app-pick:focus > .toggle--label {
     text-style: bold;
-}
-
-#wizard-container #wizard-log {
-    /* Don't let the log steal the whole viewport from the steps. */
-    height: 10;
-    min-height: 8;
-    max-height: 12;
 }
 
 #wizard-nav {
@@ -726,8 +732,8 @@ Footer > .footer--highlight {
 }
 
 #wizard-nav Button {
-    margin: 0 1;
-    min-width: 14;
+    margin: 0 1 0 0;
+    min-width: 9;
     /* Border eats the label row when height is 1 — match dashboard compact buttons. */
     height: 1;
     border: none;
@@ -743,7 +749,7 @@ Footer > .footer--highlight {
 
 .panel-title {
     text-style: bold;
-    color: $primary;
+    color: $bk-primary;
     height: 1;
     margin-bottom: 1;
 }
@@ -753,57 +759,57 @@ Footer > .footer--highlight {
    Purple fill is reserved for focus / primary / active. */
 
 Button {
-    background: $surface-container;
-    color: $text-muted;
-    border: tall $border;
+    background: $bk-surface-container;
+    color: $bk-text-muted;
+    border: tall $bk-border;
     min-width: 10;
 }
 
 Button:hover {
-    background: $surface-high;
-    color: $text;
-    border: tall $outline;
+    background: $bk-surface-high;
+    color: $bk-text;
+    border: tall $bk-outline;
 }
 
 Button:focus {
-    background: $primary-container;
-    color: $text;
-    border: tall $primary;
+    background: $bk-primary-container;
+    color: $bk-focus-text;
+    border: tall $bk-primary;
     text-style: bold;
 }
 
 Button.-primary {
-    background: $primary-muted;
-    color: $text;
+    background: $bk-primary-muted;
+    color: $bk-text;
     text-style: bold;
-    border: tall $primary-container;
+    border: tall $bk-primary-container;
 }
 
 Button.-primary:hover,
 Button.-primary:focus {
-    background: $primary-container;
-    color: $text;
-    border: tall $primary;
+    background: $bk-primary-container;
+    color: $bk-focus-text;
+    border: tall $bk-primary;
 }
 
 Button.-success {
-    background: $success;
-    color: $surface;
+    background: $bk-success;
+    color: $bk-surface;
     text-style: bold;
-    border: tall $success;
+    border: tall $bk-success;
 }
 
 Button.-error {
-    background: $error;
-    color: $text;
+    background: $bk-error;
+    color: $bk-surface;
     text-style: bold;
-    border: tall $error;
+    border: tall $bk-error;
 }
 
 Button:disabled {
-    background: $surface-container;
-    color: $outline;
-    border: tall $border;
+    background: $bk-surface-container;
+    color: $bk-outline;
+    border: tall $bk-border;
 }
 
 /* === DataTable === */
@@ -811,79 +817,79 @@ Button:disabled {
 DataTable {
     margin: 0;
     height: 1fr;
-    background: $surface-alt;
+    background: $bk-surface-alt;
 }
 
 DataTable > .datatable--header {
-    background: $surface-high;
-    color: $outline;
+    background: $bk-surface-high;
+    color: $bk-outline;
     text-style: bold;
 }
 
 DataTable > .datatable--cursor {
-    background: $primary-muted;
-    color: $text;
+    background: $bk-primary-muted;
+    color: $bk-text;
 }
 
 DataTable > .datatable--hover {
-    background: $surface-high;
-    color: $text;
+    background: $bk-surface-high;
+    color: $bk-text;
 }
 
 /* === Input === */
 
 Input {
-    background: $surface;
-    color: $text;
-    border: solid $border;
+    background: $bk-surface;
+    color: $bk-text;
+    border: solid $bk-border;
 }
 
 Input:focus {
-    border: solid $primary;
+    border: solid $bk-primary;
 }
 
 /* === Select === */
 
 Select {
-    background: $surface;
-    color: $text;
-    border: solid $border;
+    background: $bk-surface;
+    color: $bk-text;
+    border: solid $bk-border;
 }
 
 Select:focus {
-    border: solid $primary;
+    border: solid $bk-primary;
 }
 
 /* === Switch === */
 
 Switch {
-    background: $surface;
+    background: $bk-surface;
 }
 
 Switch:focus {
-    background: $surface-high;
+    background: $bk-surface-high;
 }
 
 /* === Toast === */
 
 Toast {
-    background: $surface-alt;
-    color: $text;
-    border: solid $border;
+    background: $bk-surface-alt;
+    color: $bk-text;
+    border: solid $bk-border;
 }
 
 /* === Command palette / OptionList (theme stock Textual blue away) === */
 
 OptionList > .option-list--option-highlighted {
-    background: $primary-container;
-    color: $text;
-    text-style: bold;
+    background: $bk-primary-container;
+    color: $bk-focus-text;
+    text-style: bold underline;
 }
 
 /* === Config sections focus === */
 
 .config-section:focus-within {
-    border: solid $primary;
+    border: solid $bk-primary;
 }
 
 /* === Confirm discard modal === */
@@ -895,20 +901,20 @@ ConfirmDiscardModal {
 ConfirmDiscardModal #confirm-discard-box {
     width: 56;
     height: auto;
-    border: solid $primary-container;
-    background: $surface-alt;
+    border: solid $bk-primary-container;
+    background: $bk-surface-alt;
     padding: 1 2;
 }
 
 ConfirmDiscardModal .modal-title {
     text-style: bold;
-    color: $warning;
+    color: $bk-warning;
     height: 1;
     margin-bottom: 1;
 }
 
 ConfirmDiscardModal .modal-body {
-    color: $text;
+    color: $bk-text;
     height: auto;
     margin-bottom: 1;
 }
@@ -933,20 +939,20 @@ UninstallModal {
 UninstallModal #uninstall-box {
     width: 64;
     height: auto;
-    border: solid $error;
-    background: $surface-alt;
+    border: solid $bk-error;
+    background: $bk-surface-alt;
     padding: 1 2;
 }
 
 UninstallModal .modal-title {
     text-style: bold;
-    color: $error;
+    color: $bk-error;
     height: 1;
     margin-bottom: 1;
 }
 
 UninstallModal .modal-body {
-    color: $text;
+    color: $bk-text;
     height: auto;
     margin-bottom: 1;
 }
@@ -962,7 +968,7 @@ UninstallModal #uninstall-purge {
 }
 
 UninstallModal .modal-hint {
-    color: $text-muted;
+    color: $bk-text-muted;
     height: auto;
     margin-bottom: 1;
 }
@@ -980,67 +986,245 @@ UninstallModal .modal-buttons Button {
 
 /* === Review detail modal === */
 
-ReviewDetailModal {
-    align: center middle;
+ReviewDetailModal { align: center middle; background: $bk-surface; }
+#review-detail-box {
+    width: 94%; max-width: 112; height: 80%; max-height: 34;
+    border: round $bk-primary; background: $bk-surface-alt; padding: 1 2;
+}
+ReviewDetailModal .modal-title { text-style: bold; color: $bk-primary; height: 1; }
+#review-detail-body-scroll {
+    height: 1fr; margin: 1 0; padding: 1; background: $bk-surface;
+    border: round $bk-border; overflow-x: hidden;
+}
+#review-detail-body-scroll:focus { border: round $bk-primary; }
+#review-columns, #review-content, #review-provenance { height: auto; }
+#review-content { width: 2fr; padding-right: 2; }
+#review-record-title { text-style: bold; color: $bk-text; }
+#review-confidence { color: $bk-primary; margin: 1 0; }
+#review-provenance { width: 1fr; border-left: solid $bk-border; padding-left: 2; }
+#review-source, #review-path, #review-node_id { margin-top: 1; }
+ReviewDetailModal .modal-hint { color: $bk-text-muted; margin-bottom: 1; }
+ReviewDetailModal .modal-buttons { height: 1; align: right middle; }
+ReviewDetailModal Button {
+    height: 1; border: none; margin-left: 1; padding: 0 2;
+    background: $bk-surface-high; color: $bk-text;
+}
+ReviewDetailModal Button:focus { color: $bk-focus-text; background: $bk-primary-container; }
+.compact-review #review-detail-box { width: 96%; height: 92%; padding: 0 1; }
+.compact-review #review-detail-body-scroll { padding: 0 1; margin: 0 0 1 0; }
+.compact-review #review-confidence { margin: 0 0 1 0; }
+.compact-review .modal-hint { margin-bottom: 0; }
+.compact-review #review-columns { layout: vertical; }
+.compact-review #review-content { width: 100%; padding: 0; }
+.compact-review #review-provenance {
+    width: 100%; margin-top: 1; border-left: none; border-top: solid $bk-border; padding: 0;
+}
+.compact-review #review-source, .compact-review #review-path,
+.compact-review #review-node_id { margin: 0; }
+ConfirmDiscardModal.with-impact #confirm-discard-box { width: 68; max-width: 94%; border: round $bk-primary; }
+ConfirmDiscardModal.with-impact .modal-title { color: $bk-primary; }
+ConfirmDiscardModal.with-impact .modal-body { margin: 0; text-style: bold; }
+ConfirmDiscardModal.with-impact .modal-buttons { height: 1; }
+ConfirmDiscardModal.with-impact .modal-buttons Button {
+    height: 1; border: none; background: $bk-surface-high; color: $bk-text;
+}
+ConfirmDiscardModal.with-impact .modal-buttons Button:focus {
+    background: $bk-primary-container; color: $bk-focus-text;
+}
+#confirmation-record { height: auto; max-height: 7; }
+#confirmation-impact { margin: 1 0; color: $bk-text-muted; }
+
+/* Dashboard overview and drill-down */
+#dash-nav, #home-tools { height: 1; margin: 0 1; }
+#dash-nav Button, #home-tools Button {
+    height: 1; min-width: 0; width: auto; border: none; padding: 0 1;
+    background: $bk-surface-high; color: $bk-text;
+}
+#dash-nav #nav-dashboard { color: $bk-primary; text-style: bold; }
+#dash-nav Button:focus, #home-tools Button:focus {
+    background: $bk-primary-container; color: $bk-focus-text;
+}
+#dashboard-body, .diagnostics #home-panels { display: none; }
+.diagnostics #dashboard-body { display: block; }
+#home-panels { height: 100%; min-height: 24; }
+#overview, #home-panels #review-section {
+    height: 100%; border: round $bk-border; background: $bk-surface-alt; padding: 1;
+}
+#overview { width: 2fr; margin-right: 1; }
+#home-panels #review-section { width: 3fr; }
+#overview:focus-within, #home-panels #review-section:focus-within { border: round $bk-primary; }
+#overview-title, #review-section .review-title { color: $bk-primary; text-style: bold; }
+#summary { margin: 1 0; }
+#home-tools { margin: 0; }
+#decision-preview { border-top: solid $bk-border; padding: 1; height: 1fr; }
+#home-panels #review-table { height: 1fr; min-height: 4; }
+#review-table DataTable { height: 1fr; }
+#review-table .review-empty { height: 3; }
+.compact-dashboard #home-panels { layout: vertical; min-height: 16; }
+.compact-dashboard #overview { height: auto; width: 100%; padding: 0 1; margin: 0; }
+.compact-dashboard #summary { margin: 0; }
+.compact-dashboard #home-panels #review-section {
+    width: 100%; height: 1fr; min-height: 8; padding: 0;
+}
+.compact-dashboard #decision-preview { display: none; }
+
+ReferenceDialog { align: center middle; background: $bk-surface; }
+#shortcut-guide {
+    width: 86; max-width: 98%; height: 24; max-height: 92%;
+    padding: 1 2; background: $bk-surface-container; border: round $bk-primary;
+}
+#shortcut-guide Button { height: 1; border: none; }
+
+.graph-view #status-sidebar, .graph-view #doctor-row, .graph-view #mcp-doctor-section {
+    display: none;
 }
 
-ReviewDetailModal #review-detail-box {
-    width: 72;
-    max-width: 90%;
-    height: auto;
-    max-height: 80%;
-    border: solid $primary-container;
-    background: $surface-alt;
-    padding: 1 2;
+/* Config task picker stays visible while individual forms scroll. */
+#config-tasks, #config-sections { height: 1; margin: 0 2; }
+#config-tasks Button, #config-sections Button {
+    width: auto; min-width: 0; height: 1; border: none; padding: 0 1;
+    color: $bk-text; background: $bk-surface-high;
+}
+#config-sections Button { background: $bk-surface; color: $bk-text-muted; }
+#config-tasks Button.current, #config-sections Button.current {
+    color: $bk-primary; text-style: bold;
+}
+#config-tasks Button:focus, #config-sections Button:focus {
+    background: $bk-primary-container; color: $bk-focus-text;
+}
+#config-workspace { height: 1fr; margin: 1 2 0 2; }
+#config-workspace #config-container { width: 1fr; padding: 0; }
+#config-workspace .config-section { margin: 0; border: round $bk-border; padding: 0 1; }
+#config-workspace .config-section:focus-within { border: round $bk-primary; }
+#config-workspace .section-title { color: $bk-primary; text-style: bold; margin-bottom: 1; }
+#config-workspace .field-error { color: $bk-error; text-style: bold; }
+#config-changes {
+    width: 32; margin-left: 1; border: round $bk-border; background: $bk-surface-alt; padding: 0 1;
+}
+.compact-config #config-changes { display: none; }
+.compact-config #config-workspace { margin: 0 1; }
+.compact-config .config-field { margin: 0; }
+.compact-config .config-section .section-title { margin: 0; }
+#distill-status-line { margin: 0 1; }
+#validation-status {
+    height: 1; margin: 0 2; color: $bk-text-muted; text-overflow: ellipsis; text-wrap: nowrap;
+}
+#validation-status.validation-error { color: $bk-error; }
+
+#config-workspace Select { border: none; }
+#config-workspace SelectCurrent:focus, #config-workspace Select:focus SelectCurrent {
+    border: tall $bk-primary;
+}
+.compact-config .config-field-row { min-height: 1; }
+.compact-config .config-field-row Switch { margin: 0; border: none; height: 1; }
+.compact-config .config-field-row .field-label { padding-top: 0; }
+.compact-config .config-field .field-help { margin: 0 0 1 0; }
+.compact-config .config-field-row Select { min-height: 1; }
+.compact-config SelectCurrent { border: none; }
+.compact-config .config-field-row Input { height: 1; border: none; }
+.compact-config .config-field-row Input:focus,
+.compact-config Select:focus SelectCurrent { background: $bk-primary-container; }
+
+.switch-state { width: auto; margin: 1 0 0 1; }
+.compact-config .switch-state { margin: 0 0 0 1; }
+
+#show-changes { display: none; }
+.compact-config #show-changes { display: block; }
+.compact-config.showing-changes #config-container { display: none; }
+.compact-config.showing-changes #config-changes { display: block; width: 100%; margin: 0; }
+
+UninstallModal #uninstall-box { padding: 0 2; }
+UninstallModal #uninstall-app-list Checkbox, UninstallModal #uninstall-purge {
+    height: 1; border: none; padding: 0; width: 100%;
+}
+UninstallModal #uninstall-app-list Checkbox:focus, UninstallModal #uninstall-purge:focus {
+    background: $bk-primary-container; color: $bk-focus-text;
 }
 
-ReviewDetailModal .modal-title {
-    text-style: bold;
-    color: $warning;
-    height: 1;
-    margin-bottom: 1;
+/* Four-stage project setup */
+#wizard-workspace { height: 1fr; }
+#wizard-progress { color: $bk-primary; }
+#wizard-content { width: 1fr; }
+#wizard-summary, #wizard-workspace #wizard-log {
+    width: 34; height: 1fr; max-height: 100%; margin: 0 0 0 1;
+    background: $bk-surface-alt; border: round $bk-border; padding: 1;
 }
+#wizard-workspace #wizard-log { width: 2fr; }
+#wizard-workspace .wizard-step { border: round $bk-primary; }
+#wizard-project-path, #wizard-plan { margin: 1 0; }
+#wizard-extras-hint { margin-top: 1; color: $bk-text-muted; }
+#wizard-done-actions { height: 3; }
+#wizard-nav Button { color: $bk-text; }
+#wizard-nav Button:focus { background: $bk-primary-container; color: $bk-focus-text; }
+.compact-wizard #wizard-workspace #wizard-log { width: 100%; margin: 0; padding: 0 1; }
+.compact-wizard #wizard-app-list .app-pick:focus { background: $bk-primary-container; }
+.compact-wizard #wizard-done-actions { height: 2; }
+.compact-wizard #btn-wizard-start-serve { border: none; height: 1; }
+.compact-wizard #wizard-workspace .wizard-step { margin: 0; padding: 0 1; }
+.compact-wizard #wizard-workspace RadioSet { padding: 0; border: none; }
+.compact-wizard #wizard-app-list .app-pick.-on,
+.compact-wizard #wizard-app-list .app-pick:focus { border: none; }
+#wizard-nav #btn-wizard-log { width: 13; }
+#wizard-nav #btn-wizard-run { background: $bk-surface-high; }
+#wizard-nav #btn-wizard-run:focus { background: $bk-primary-container; }
 
-ReviewDetailModal .modal-meta {
-    color: $text-muted;
-    height: auto;
-    margin-bottom: 1;
+/* Search and keyboard reference */
+CommandPalette { background: $bk-surface; }
+CommandPalette > Vertical { width: 94%; max-width: 106; margin-top: 2; }
+CommandPalette #--input { border: round $bk-primary; background: $bk-surface-alt; }
+CommandPalette #--input.--list-visible { border-bottom: round $bk-primary; }
+CommandPalette #--input SearchIcon { margin-top: 0; }
+CommandPalette #--input Input, CommandPalette #--input Input:focus {
+    color: $bk-text; background: $bk-surface-alt; border: none; height: 1;
 }
+CommandPalette CommandList {
+    background: $bk-surface-alt; border: round $bk-border; max-height: 66vh;
+}
+CommandPalette CommandList > .option-list--option { color: $bk-text; }
+CommandPalette CommandList > .option-list--option-highlighted {
+    color: $bk-focus-text; background: $bk-primary-container; text-style: bold;
+}
+CommandPalette > .command-palette--help-text { text-style: not dim; }
+CommandPalette > .command-palette--highlight { text-style: bold; }
+#reference-heading { height: 1; color: $bk-primary; text-style: bold; }
+#reference-content { height: 1fr; margin: 1 0; padding: 0 1; }
+#reference-content:focus { background: $bk-surface-alt; }
+#reference-close { width: auto; padding: 0 2; }
+#reference-close:focus { background: $bk-primary-container; color: $bk-focus-text; }
+/* The footer already shows Search next to its slash shortcut. */
+FooterKey.-command-palette { display: none; }
 
-ReviewDetailModal .modal-title-line {
-    color: $text;
-    text-style: bold;
-    height: auto;
-    margin-bottom: 1;
+/* Keep focus recognizable in monochrome and across terminal palettes. */
+Screen Button:focus, Screen Button.-primary:focus,
+Screen Button.-success:focus, Screen Button.-error:focus {
+    background: $bk-primary-container;
+    color: $bk-focus-text;
+    text-style: bold underline;
 }
-
-ReviewDetailModal #review-detail-body-scroll {
-    height: 12;
-    max-height: 16;
-    border: solid $border;
-    background: $surface;
-    padding: 0 1;
-    margin-bottom: 1;
+#dash-nav #nav-dashboard:focus,
+#config-tasks Button.current:focus, #config-sections Button.current:focus {
+    color: $bk-focus-text; text-style: bold underline;
 }
-
-ReviewDetailModal .modal-body {
-    color: $text;
-    height: auto;
+DataTable > .datatable--cursor { background: $bk-surface-high; color: $bk-text; }
+DataTable:focus > .datatable--cursor,
+CommandPalette CommandList > .option-list--option-highlighted {
+    background: $bk-primary-container; color: $bk-focus-text; text-style: bold underline;
 }
-
-ReviewDetailModal .modal-hint {
-    color: $text-muted;
-    height: 1;
-    margin-bottom: 1;
+.compact-config .config-field-row Input:focus,
+.compact-config Select:focus SelectCurrent,
+.compact-config Select:focus SelectCurrent Static {
+    color: $bk-focus-text; text-style: underline;
 }
-
-ReviewDetailModal .modal-buttons {
-    layout: horizontal;
-    height: 3;
-    align: right middle;
+Input > .input--placeholder { color: $bk-text-muted; }
+.compact-config Input:focus > .input--placeholder { color: $bk-focus-text; }
+Switch:focus > .switch--slider, Checkbox:focus > .toggle--button,
+RadioButton:focus > .toggle--button {
+    background: $bk-primary-container; color: $bk-focus-text; text-style: bold underline;
 }
-
-ReviewDetailModal .modal-buttons Button {
-    margin: 0 0 0 1;
-    min-width: 12;
+#wizard-app-list .app-pick:focus > .toggle--label {
+    text-style: bold underline;
 }
+.compact-wizard #wizard-app-list .app-pick:focus > .toggle--label { color: $bk-focus-text; }
+#reference-content { border: blank; }
+#reference-content:focus { border: round $bk-primary; }
+#wizard-workspace #wizard-log:focus-within { border: round $bk-primary; }

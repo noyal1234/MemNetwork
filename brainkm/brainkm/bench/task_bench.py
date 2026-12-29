@@ -13,6 +13,7 @@ from brainkm.bench.bench_db import (
     ensure_fixture_neuron,
     ephemeral_project_brain,
 )
+from brainkm.bench.evidence import retrieved_text
 from brainkm.bench.results import BenchCaseResult, BenchSuiteResult
 from brainkm.bench.token_bench import connect_for_bench
 from brainkm.config import set_skip_rolling_scores
@@ -252,22 +253,6 @@ def judge_task_answers(
     return _parse_judge_payload(raw)
 
 
-def ensure_eval_policy_neurons(conn) -> None:
-    """Idempotent policy neurons needed for live task eval (e.g. redaction chokepoint)."""
-    ensure_fixture_neuron(
-        conn,
-        node_id="eval-redaction-chokepoint",
-        title="Redaction chokepoint",
-        content=(
-            "Every neuron write funnels through remember_neuron which redacts secrets "
-            "via adapters/redaction.py before storage. Never bypass remember_neuron."
-        ),
-        kind="memory",
-        subtype="rule",
-    )
-    conn.commit()
-
-
 def evaluate_task_scenario(
     conn,
     scenario: TaskScenario,
@@ -283,20 +268,20 @@ def evaluate_task_scenario(
         config=config,
         project_dir=project_dir,
     )
-    pack_text = pack.pack_text
-    pack_tokens = token_count(pack_text)
+    evidence = retrieved_text(pack)
+    pack_tokens = token_count(pack.pack_text)
     selective_text, selective_tokens = measure_selective_baseline(
         project_dir, scenario.selective_baseline
     )
-    with_cov = gold_coverage(pack_text, scenario.gold_facts)
+    with_cov = gold_coverage(evidence, scenario.gold_facts)
     without_cov = gold_coverage(selective_text, scenario.gold_facts)
-    answer_cov = gold_coverage(pack_text, scenario.answer_facts)
+    answer_cov = gold_coverage(evidence, scenario.answer_facts)
     cap = config.budget.total_tokens
 
     answer_ok = answer_cov >= 1.0 if scenario.answer_facts else True
     coverage_ok = with_cov >= without_cov or with_cov >= min_coverage
     cap_ok = pack_tokens <= cap
-    passed = answer_ok and coverage_ok and cap_ok
+    passed = bool(evidence) and answer_ok and coverage_ok and cap_ok
 
     detail_parts = [
         f"answer_cov={answer_cov:.0%}",
@@ -304,7 +289,6 @@ def evaluate_task_scenario(
         f"without_cov={without_cov:.0%}",
         f"pack={pack_tokens}/{cap}",
         f"selective={selective_tokens}",
-        f"savings={'yes' if pack_tokens < selective_tokens else 'no'}",
         f"included={len(pack.truncation.included_ids)}",
     ]
 
@@ -312,7 +296,7 @@ def evaluate_task_scenario(
         judged = judge_task_answers(
             query=scenario.query,
             reference=scenario.reference_answer,
-            with_context=pack_text,
+            with_context=evidence,
             without_context=selective_text,
             config=config,
         )
@@ -332,6 +316,10 @@ def evaluate_task_scenario(
                 passed = False
                 detail_parts.append("judge_fail")
 
+    if passed and selective_tokens:
+        detail_parts.append(f"savings={'yes' if pack_tokens < selective_tokens else 'no'}")
+    else:
+        detail_parts.append("savings=n/a")
     return BenchCaseResult(name=scenario.id, passed=passed, detail=" ".join(detail_parts))
 
 
@@ -372,7 +360,6 @@ def run_task_suite(
             migrate(db_path=db_path, run_integrity_check=False)
             conn = connect_for_bench(db_path)
             config = load_brain_config(project_dir)
-            ensure_eval_policy_neurons(conn)
 
         for scenario in fixture.scenarios:
             cases.append(

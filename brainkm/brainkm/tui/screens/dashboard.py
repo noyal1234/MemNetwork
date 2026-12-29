@@ -5,14 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from textual import work
+from textual import events, work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Static
+from textual.widgets import Button, DataTable, Footer, Header, Static
 from textual.worker import Worker, WorkerState
 
+from brainkm.services.review import ReviewArchive
 from brainkm.tui.theme import bracket_label, escape_markup
+from brainkm.tui.widgets.confirm_modal import ConfirmDiscardModal
 from brainkm.tui.widgets.review_table import ReviewTable
 from brainkm.tui.widgets.status_panel import StatusPanel
 
@@ -21,13 +23,17 @@ class DashboardScreen(Screen):
     """Read-only dashboard showing brain health at a glance."""
 
     BINDINGS = [
+        ("i", "diagnostics", "Diagnostics"),
+        ("g", "graph", "Graph Status"),
+        ("escape", "home", "Overview"),
         ("r", "refresh", "Refresh"),
         ("c", "switch_config", "Config"),
         ("a", "switch_actions", "Actions"),
         ("w", "switch_wizard", "Wizard"),
         ("y", "approve_selected", "Approve"),
-        ("n", "reject_selected", "Reject"),
+        ("n", "reject_selected", "Archive"),
         ("enter", "review_detail", "Detail"),
+        ("u", "undo_rejection", "Undo Archive"),
     ]
 
     def __init__(self, project_dir: Path | None = None) -> None:
@@ -37,7 +43,11 @@ class DashboardScreen(Screen):
         self._last_ollama_data: dict[str, Any] = {}
         self._last_groq_data: dict[str, Any] = {}
         self._last_graph_data: dict[str, Any] = {}
+        self._clients = "Checking…"
+        self._server = "Checking…"
         self._pending_review_count = 0
+        self._review_undo: ReviewArchive | None = None
+        self._review_busy = False
 
     @property
     def _root(self) -> Path:
@@ -46,11 +56,42 @@ class DashboardScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Header()
+        with Horizontal(id="dash-nav"):
+            for key, label in (
+                ("dashboard", "D Dashboard"),
+                ("config", "C Config"),
+                ("actions", "A Actions"),
+                ("wizard", "W Wizard"),
+                ("search", "/ Search"),
+                ("help", "? Help"),
+            ):
+                yield Button(label, id=f"nav-{key}")
         with VerticalScroll(id="dashboard-container"):
             yield Static(
                 "",
                 id="rate-limit-banner",
             )
+            with Horizontal(id="home-panels"):
+                with Vertical(id="overview"):
+                    yield Static("PROJECT OVERVIEW", id="overview-title")
+                    yield Static("Loading…", id="summary", markup=False)
+                    with Horizontal(id="home-tools"):
+                        yield Button("G Graph Status", id="home-graph")
+                        yield Button("I Diagnostics", id="home-doctor")
+                with Vertical(id="review-section", classes="review-section--empty"):
+                    with Vertical(classes="review-header"):
+                        yield Static(
+                            "REVIEW QUEUE (0)",
+                            id="review-title",
+                            classes="review-title",
+                        )
+                        yield Static(
+                            "Focus a row to review it.",
+                            id="review-hint",
+                            classes="review-hint",
+                        )
+                    yield ReviewTable(id="review-table")
+                    yield Static("", id="decision-preview", markup=False)
             with Horizontal(id="dashboard-body"):
                 with Vertical(id="status-sidebar"):
                     yield StatusPanel(title="[ STATUS ]", id="brain-status")
@@ -125,20 +166,14 @@ class DashboardScreen(Screen):
                                 )
                         yield StatusPanel(title="", id="mcp-doctor-panel")
 
-                    with Vertical(id="review-section", classes="review-section--empty"):
-                        with Horizontal(classes="review-header"):
-                            yield Static(
-                                "REVIEW QUEUE (0)",
-                                id="review-title",
-                                classes="review-title",
-                            )
-                            yield Static(
-                                "Low-confidence auto-captures wait here — Enter detail · y approve / n reject",  # noqa: E501
-                                id="review-hint",
-                                classes="review-hint",
-                            )
-                        yield ReviewTable(id="review-table")
         yield Footer()
+
+    def on_resize(self, event: events.Resize) -> None:
+        self.set_class(event.size.width < 100 or event.size.height < 32, "compact-dashboard")
+        self._summary()
+        table = self.query_one("#review-table", ReviewTable).table
+        if table.has_focus:
+            self.call_after_refresh(table.scroll_visible, animate=False)
 
     def on_mount(self) -> None:
         """Kick off all status loads on mount."""
@@ -187,6 +222,7 @@ class DashboardScreen(Screen):
     def _render_brain_status(self, data: dict[str, Any] | None = None) -> None:
         if data is not None:
             self._last_brain_data = data
+        self._summary()
         brain = self._last_brain_data
         ollama = self._last_ollama_data
         groq = self._last_groq_data
@@ -258,17 +294,9 @@ class DashboardScreen(Screen):
                     )
                 )
 
-        if graph and not graph.get("error"):
-            stale = graph.get("graph_stale", False)
-            items.append(
-                (
-                    "Graph",
-                    "stale" if stale else "fresh",
-                    "warning" if stale else "ok",
-                )
-            )
-        elif graph and graph.get("error"):
-            items.append(("Graph", "error", "error"))
+        if graph:
+            label, tone = self._graph_health(graph)
+            items.append(("Graph", label, tone))
 
         items.append(("brain.db", str(brain.get("db_size", "?")), "ok"))
         panel.set_items(items)
@@ -296,6 +324,16 @@ class DashboardScreen(Screen):
             return {"error": str(exc), "running": False, "transport": "?"}
 
     def _render_serve_status(self, data: dict[str, Any]) -> None:
+        self._server = (
+            "Unavailable"
+            if data.get("error")
+            else "Running"
+            if data.get("running")
+            else "Not required"
+            if data.get("transport") == "stdio"
+            else "Stopped"
+        )
+        self._summary()
         panel = self.query_one("#serve-status", StatusPanel)
         start_btn = self.query_one("#btn-start-serve", Button)
         restart_btn = self.query_one("#btn-restart-serve", Button)
@@ -499,6 +537,16 @@ class DashboardScreen(Screen):
         except Exception as exc:
             return {"error": str(exc)}
 
+    @staticmethod
+    def _graph_health(data: dict[str, Any]) -> tuple[str, str]:
+        if data.get("error") or data.get("last_import_status") in {"failed", "error"}:
+            return "Failed", "error"
+        if not data.get("graph_available"):
+            return "Not built", "muted"
+        if data.get("graph_stale"):
+            return "Stale", "warning"
+        return "Fresh", "ok"
+
     def _render_graph_status(self, data: dict[str, Any]) -> None:
         self._last_graph_data = data
         self._render_brain_status()
@@ -512,7 +560,7 @@ class DashboardScreen(Screen):
             )
             return
         graphify_found = data.get("graphify_found", False)
-        stale = data.get("graph_stale", False)
+        label, tone = self._graph_health(data)
         node_count = data.get("code_node_count", 0)
         panel.set_items(
             [
@@ -522,7 +570,7 @@ class DashboardScreen(Screen):
                     "ok" if graphify_found else "warning",
                 ),
                 ("Nodes", str(node_count), "ok" if node_count > 0 else "muted"),
-                ("Stale", str(stale).lower(), "warning" if stale else "ok"),
+                ("Status", label, tone),
                 ("Auto-sync", str(data.get("auto_sync_enabled", False)), "muted"),
                 (
                     "Watch FS",
@@ -548,12 +596,15 @@ class DashboardScreen(Screen):
             from brainkm.tui.mcp_doctor_view import mcp_doctor_panel_items
 
             report = build_mcp_doctor_report(self._project_dir)
-            return {"items": mcp_doctor_panel_items(report)}
+            wired = [c.client for c in report.clients if c.present and c.transport]
+            return {"items": mcp_doctor_panel_items(report), "clients": ", ".join(wired) or "None"}
         except Exception as exc:
             return {"error": str(exc), "items": [("Status", str(exc)[:60], "error")]}
 
     def _render_mcp_doctor(self, data: dict[str, Any]) -> None:
         panel = self.query_one("#mcp-doctor-panel", StatusPanel)
+        self._clients = data.get("clients", "Unavailable")
+        self._summary()
         items = data.get("items")
         if isinstance(items, list) and items:
             panel.set_items([(str(a), str(b), str(c)) for a, b, c in items])
@@ -594,16 +645,12 @@ class DashboardScreen(Screen):
         self._render_brain_status()
         title = self.query_one("#review-title", Static)
         hint = self.query_one("#review-hint", Static)
-        title.update(escape_markup(f"REVIEW QUEUE ({len(items)})"))
-        if items:
-            hint.update(escape_markup("! ACTION REQUIRED — Enter detail · y approve / n reject"))
-        else:
-            hint.update(
-                escape_markup(
-                    "Low-confidence auto-captures wait here — Enter detail · y approve / n reject"
-                )
-            )
-
+        title.update(f"Review Queue ({len(items)})")
+        hint.update(
+            "Enter detail · Y approve · N archive"
+            if items
+            else "Focus a row to approve or archive."
+        )
         section = self.query_one("#review-section")
         if items:
             section.remove_class("review-section--empty")
@@ -615,13 +662,99 @@ class DashboardScreen(Screen):
             table.set_items(items)
         else:
             table.set_empty()
+        self._preview()
 
     # ------------------------------------------------------------------
     # Dashboard action buttons
     # ------------------------------------------------------------------
 
+    def _summary(self) -> None:
+        brain = self._last_brain_data
+        graph = self._last_graph_data
+        status = self._graph_health(graph)[0] if graph else "Checking…"
+        observe = "On" if brain.get("auto_observe") else "Off"
+        if not brain or brain.get("distill_error"):
+            observe = "Unknown"
+        capture = brain.get("last_capture")
+        when = (
+            str(capture)[:16].replace("T", " ") + " UTC"
+            if capture
+            else (
+                "Unavailable"
+                if brain.get("db_error")
+                else "None recorded"
+                if brain
+                else "Checking…"
+            )
+        )
+        lines = [
+            f"Auto observe    {observe}",
+            f"Last capture    {when}",
+            f"MCP clients     {self._clients}",
+            f"Graph           {status}",
+        ]
+        if not self.has_class("compact-dashboard"):
+            lines[2:3] = [
+                f"Distillation    {brain.get('distill_mode', '…')}",
+                "",
+                "CLIENT WIRING",
+                "",
+                self._clients,
+                f"Transport       {brain.get('mcp_transport', '…')}",
+                f"Shared brain    {self._server}",
+                "",
+                "CODE GRAPH",
+                "",
+            ]
+            lines.append(f"Code nodes      {graph.get('code_node_count', '—')}")
+        self.query_one("#summary", Static).update("\n".join(lines))
+
+    def action_home(self) -> None:
+        self.remove_class("diagnostics", "graph-view")
+        self.query_one("#dashboard-container", VerticalScroll).scroll_home(animate=False)
+        self.query_one("#home-graph").focus()
+
+    def action_diagnostics(self) -> None:
+        if self.has_class("diagnostics") and not self.has_class("graph-view"):
+            self.action_home()
+            return
+        self.remove_class("graph-view")
+        self.add_class("diagnostics")
+        scroll = self.query_one("#dashboard-container", VerticalScroll)
+        scroll.focus()
+        scroll.scroll_home(animate=False)
+
+    def action_graph(self) -> None:
+        self.add_class("diagnostics", "graph-view")
+        self._run_graph_status_action()
+        self.query_one("#btn-graph-status").focus()
+
+    def _preview(self) -> None:
+        item = self.query_one("#review-table", ReviewTable).get_selected_item()
+        text = ""
+        if item:
+            text = (
+                f"SELECTED RECORD\n\n{item['title']}\n\n"
+                f"{item['subtype']}   ·   Confidence {item['confidence']:.0%}"
+            )
+        self.query_one("#decision-preview", Static).update(text)
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        key = event.button.id or ""
+        if key.startswith("nav-"):
+            target = key.removeprefix("nav-")
+            if target == "dashboard":
+                self.action_home()
+            elif target == "search":
+                self.app.action_command_palette()
+            elif target == "help":
+                self.app.action_help()
+            else:
+                self.app.switch_screen(target)
+            return
         handlers = {
+            "home-graph": self.action_graph,
+            "home-doctor": self.action_diagnostics,
             "btn-ollama-apply": self._run_ollama_apply,
             "btn-groq-refresh": self._run_groq_refresh,
             "btn-graph-sync": self._run_graph_sync,
@@ -682,9 +815,7 @@ class DashboardScreen(Screen):
                 "ok": status.running and not status.version_mismatch,
                 "url": status.health_url,
                 "serve_version": status.serve_version,
-                "error": None
-                if status.running and not status.version_mismatch
-                else status.detail,
+                "error": None if status.running and not status.version_mismatch else status.detail,
             }
         except Exception as exc:
             return {"action": "restart_serve", "ok": False, "error": str(exc)}
@@ -698,6 +829,7 @@ class DashboardScreen(Screen):
             return {"action": "stop_serve", "ok": True}
         except Exception as exc:
             return {"action": "stop_serve", "ok": False, "error": str(exc)}
+
     def _run_groq_refresh(self) -> None:
         self.notify("Refreshing Groq status…", severity="information")
         self._load_groq_status()
@@ -774,14 +906,15 @@ class DashboardScreen(Screen):
     # Review approve / reject (y / n on review table)
     # ------------------------------------------------------------------
 
-    def on_review_table_approved(self, event: ReviewTable.Approved) -> None:
-        self._approve_review_item(event.node_id)
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id == "review-data-table":
+            self._preview()
+            self.refresh_bindings()
 
-    def on_review_table_rejected(self, event: ReviewTable.Rejected) -> None:
-        self._reject_review_item(event.node_id)
-
-    def on_review_table_detail_requested(self, event: ReviewTable.DetailRequested) -> None:
-        self._open_review_detail(event.item)
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        table = self.query_one("#review-table", ReviewTable)
+        if event.data_table is table.table:
+            self.action_review_detail()
 
     def _open_review_detail(self, item: dict) -> None:
         from brainkm.tui.widgets.review_detail_modal import ReviewDetailModal
@@ -790,30 +923,55 @@ class DashboardScreen(Screen):
         if not node_id:
             return
 
+        modal = ReviewDetailModal(
+            node_id=node_id,
+            project_dir=self._project_dir,
+            title=str(item.get("title") or ""),
+            subtype=str(item.get("subtype") or ""),
+            confidence=float(item.get("confidence") or 0.0),
+        )
+
         def _after_detail(action: str | None) -> None:
             if action == "approve":
                 self._approve_review_item(node_id)
             elif action == "reject":
-                self._reject_review_item(node_id)
+                self._confirm_review_rejection({**item, "title": modal.record_title})
 
-        self.app.push_screen(
-            ReviewDetailModal(
-                node_id=node_id,
-                project_dir=self._project_dir,
-                title=str(item.get("title") or ""),
-                subtype=str(item.get("subtype") or ""),
-                confidence=float(item.get("confidence") or 0.0),
-            ),
-            _after_detail,
-        )
+        self.app.push_screen(modal, _after_detail)
 
     def _approve_review_item(self, node_id: str) -> None:
+        if self._review_busy:
+            return
+        self._review_busy = True
         self.notify(f"Approving {node_id[:8]}…", severity="information")
         self._do_approve(node_id)
 
-    def _reject_review_item(self, node_id: str) -> None:
-        self.notify(f"Rejecting {node_id[:8]}…", severity="warning")
-        self._do_reject(node_id)
+    def _confirm_review_rejection(self, item: dict) -> None:
+        if self._review_busy:
+            return
+
+        def archive(confirmed: bool | None) -> None:
+            if confirmed and not self._review_busy:
+                self._review_busy = True
+                self._do_reject(item["node_id"])
+
+        self.app.push_screen(
+            ConfirmDiscardModal(
+                title="Archive review item?",
+                body=item["title"],
+                impact=(
+                    "Removes this item from review and active recall. "
+                    "Press U on the dashboard to undo."
+                ),
+                confirm_label="Archive",
+            ),
+            archive,
+        )
+
+    def action_undo_rejection(self) -> None:
+        if self._review_undo is not None and not self._review_busy:
+            self._review_busy = True
+            self._do_undo_rejection(self._review_undo)
 
     @work(thread=True, group="review-action", exit_on_error=False)
     def _do_approve(self, node_id: str) -> dict:
@@ -832,12 +990,29 @@ class DashboardScreen(Screen):
     def _do_reject(self, node_id: str) -> dict:
         from brainkm.db.connection import connect
         from brainkm.db.paths import brain_db_path
-        from brainkm.services.review import reject_pending
+        from brainkm.services.review import archive_pending_for_review
 
         conn = connect(brain_db_path(self._project_dir))
         try:
-            ok = reject_pending(node_id, conn=conn, project_dir=self._project_dir)
-            return {"ok": ok, "node_id": node_id}
+            undo = archive_pending_for_review(node_id, conn=conn, project_dir=self._project_dir)
+            return {
+                "ok": undo is not None,
+                "node_id": node_id,
+                "undo": undo if undo and undo.archived_at is not None else None,
+            }
+        finally:
+            conn.close()
+
+    @work(thread=True, group="review-action", exit_on_error=False)
+    def _do_undo_rejection(self, undo: ReviewArchive) -> dict:
+        from brainkm.db.connection import connect
+        from brainkm.db.paths import brain_db_path
+        from brainkm.services.review import restore_pending
+
+        conn = connect(brain_db_path(self._project_dir))
+        try:
+            ok = restore_pending(undo, conn=conn, project_dir=self._project_dir)
+            return {"ok": ok, "node_id": undo.node_id, "restored": True}
         finally:
             conn.close()
 
@@ -865,6 +1040,8 @@ class DashboardScreen(Screen):
             if worker.group == "review-status":
                 self.notify(f"Review load failed: {msg}", severity="error", timeout=6)
             elif worker.group in {"review-action", "dashboard-action"}:
+                if worker.group == "review-action":
+                    self._review_busy = False
                 self.notify(f"Action failed: {msg}", severity="error", timeout=6)
             elif panel_id:
                 self.notify(f"Status load failed: {msg}", severity="warning", timeout=5)
@@ -890,11 +1067,18 @@ class DashboardScreen(Screen):
         elif worker.group == "review-status":
             self._render_review_status(worker.result)
         elif worker.group == "review-action":
+            self._review_busy = False
             result = worker.result
-            if result.get("ok"):
+            if result.get("undo"):
+                self._review_undo = result["undo"]
+                self.notify("Item archived. Press U to undo.", timeout=8)
+            elif result.get("ok"):
+                if result.get("restored"):
+                    self._review_undo = None
                 self.notify(f"Done: {result['node_id'][:8]}…", severity="information")
             else:
                 self.notify("Review action failed", severity="error")
+            self.refresh_bindings()
             self._load_review_status()
         elif worker.group == "dashboard-action":
             self._handle_dashboard_action(worker.result)
@@ -973,20 +1157,42 @@ class DashboardScreen(Screen):
     def action_switch_wizard(self) -> None:
         self.app.switch_screen("wizard")
 
+    def _focused_review_item(self) -> dict | None:
+        review = self.query_one("#review-table", ReviewTable)
+        table = review.table
+        if self.has_class("diagnostics") or not table.has_focus or not table.display:
+            return None
+        viewport = table.scrollable_content_region
+        row_y = viewport.y + table.header_height + table.cursor_row - int(table.scroll_y)
+        scroll = self.query_one("#dashboard-container", VerticalScroll)
+        visible = scroll.scrollable_content_region
+        if not (
+            viewport.y + table.header_height <= row_y < viewport.bottom
+            and visible.y <= row_y < visible.bottom
+        ):
+            return None
+        return review.get_selected_item()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "home":
+            return self.has_class("diagnostics")
+        if action in {"approve_selected", "reject_selected", "review_detail"}:
+            return bool(self._focused_review_item() and not self._review_busy)
+        if action == "undo_rejection":
+            return self._review_undo is not None and not self._review_busy
+        return True
+
     def action_approve_selected(self) -> None:
-        table = self.query_one("#review-table", ReviewTable)
-        node_id = table.get_selected_node_id()
-        if node_id:
-            self._approve_review_item(node_id)
+        item = self._focused_review_item()
+        if item:
+            self._approve_review_item(item["node_id"])
 
     def action_reject_selected(self) -> None:
-        table = self.query_one("#review-table", ReviewTable)
-        node_id = table.get_selected_node_id()
-        if node_id:
-            self._reject_review_item(node_id)
+        item = self._focused_review_item()
+        if item:
+            self._confirm_review_rejection(item)
 
     def action_review_detail(self) -> None:
-        table = self.query_one("#review-table", ReviewTable)
-        item = table.get_selected_item()
-        if item:
+        item = self._focused_review_item()
+        if item and not self._review_busy:
             self._open_review_detail(item)

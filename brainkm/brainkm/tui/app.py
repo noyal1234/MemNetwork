@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from textual.app import App
+from textual.app import App, SystemCommand
 from textual.binding import Binding
+from textual.command import CommandPalette
+from textual.screen import Screen
 
 from brainkm.logging_config import install_tui_logging, restore_stderr_logging, set_tui_log_sink
 from brainkm.tui.screens.actions import ActionsScreen
 from brainkm.tui.screens.config_editor import ConfigEditorScreen
 from brainkm.tui.screens.dashboard import DashboardScreen
 from brainkm.tui.screens.wizard import WizardScreen
-from brainkm.tui.theme import ansi16_css_overrides, markup_color, use_ansi16_palette
-from brainkm.tui.widgets.command_palette import BrainkmCommandProvider
+from brainkm.tui.theme import theme_css_variables, use_ansi16_palette
+from brainkm.tui.widgets.command_palette import BrainkmCommandProvider, ReferenceDialog
 from brainkm.tui.widgets.confirm_modal import ConfirmDiscardModal
 
 _CSS_PATH = Path(__file__).resolve().parent / "styles" / "app.tcss"
@@ -42,6 +45,7 @@ class BrainkmConfigureApp(App):
         Binding("a", "switch_screen('actions')", "Actions", show=True),
         Binding("w", "switch_screen('wizard')", "Wizard", show=True),
         Binding("slash", "command_palette", "Search", show=True),
+        Binding("ctrl+p", "command_palette", "Search", show=False),
     ]
 
     COMMANDS = App.COMMANDS | {BrainkmCommandProvider}
@@ -70,33 +74,32 @@ class BrainkmConfigureApp(App):
             "actions": lambda: ActionsScreen(project_dir=self._project_dir),
             "wizard": lambda: WizardScreen(project_dir=self._project_dir),
         }
-        super().__init__()
+        super().__init__(ansi_color=True if use_ansi16_palette() else None)
+
+    def get_css_variables(self) -> dict[str, str]:
+        return {**super().get_css_variables(), **theme_css_variables()}
 
     def on_mount(self) -> None:
-        """Push the dashboard as the initial screen."""
+        """Open the dashboard for initialized brains or the wizard for setup."""
         # Re-bind the sink now that the App instance exists. Console handlers
         # were already stripped in ``configure_cmd`` before App.run().
         install_tui_logging(sink=self._forward_service_log)
 
-        if use_ansi16_palette():
-            self.stylesheet.add_source(ansi16_css_overrides(), read_from=("ansi16.tcss", ""))
-            self.refresh_css()
+        from brainkm.db.paths import brain_db_path
+        from brainkm.services.config_loader import config_path
 
-        project = self._project_dir or Path.cwd()
-        brain_dir = project / ".brain"
         self.update_header_subtitle()
 
-        if brain_dir.is_dir():
+        if brain_db_path(self._project_dir).is_file() and config_path(self._project_dir).is_file():
             self.push_screen("dashboard")
         else:
-            # No .brain/ — start with wizard
             self.push_screen("wizard")
 
     def update_header_subtitle(self, health: str | None = None) -> None:
         """Set Header subtitle to project path (+ optional compact health glyph)."""
         project = self._project_dir or Path.cwd()
         name = project.name or str(project)
-        base = f"{name} — {project}"
+        base = name
         if health:
             self.sub_title = f"{base}  ·  {health}"
         else:
@@ -132,48 +135,112 @@ class BrainkmConfigureApp(App):
         else:
             log_panel.log_plain(message)
 
+    def action_command_palette(self) -> None:
+        if self.use_command_palette and not self.screen.is_modal:
+            self.push_screen(
+                CommandPalette(
+                    id="--command-palette",
+                    placeholder="Search screens, actions and CLI commands…",
+                )
+            )
+
+    def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
+        for name, help_text, callback, discover in super().get_system_commands(screen):
+            if name == "Quit":
+                help_text = "Exit brainkm configure"
+            yield SystemCommand(f"Action · {name}", help_text, callback, discover)
+        yield SystemCommand("Action · Help", "Open shortcuts for this screen", self.action_help)
+        if isinstance(screen, DashboardScreen):
+            yield SystemCommand(
+                "Action · Graph Status",
+                "Refresh and show the graph status",
+                screen.action_graph,
+            )
+
     def action_help(self) -> None:
-        """Show keybinding help overlay."""
-
-        help_content = [
-            ("q", "Quit application"),
-            ("d", "Switch to Dashboard"),
-            ("c", "Switch to Config Editor"),
-            ("a", "Switch to Actions"),
-            ("w", "Switch to Wizard"),
-            ("r", "Refresh (Dashboard)"),
-            ("/", "Open command palette (fuzzy search)"),
-            ("y", "Approve (Review table)"),
-            ("n", "Reject (Review table)"),
-            ("Tab", "Next field (Forms)"),
-            ("Escape", "Back / Close"),
-            ("?", "Show this help"),
-        ]
-
-        # Use notify for quick help — a full overlay would be more complex
-        key_style = markup_color("primary", "{key}", bold=True)
-        lines = [markup_color("text", "Keybindings:", bold=True)]
-        for key, desc in help_content:
-            lines.append(f"  {key_style.format(key=f'{key:>8}')}  {desc}")
-        self.notify("\n".join(lines), title="Help", severity="information", timeout=10)
+        screen = self.screen
+        if screen.is_modal:
+            return
+        lines = []
+        if isinstance(screen, DashboardScreen):
+            lines = ["DASHBOARD", "R  Refresh status    G  Graph Status    I  Diagnostics"]
+            if screen.check_action("home", ()):
+                lines.append("Esc  Return to overview")
+            if screen.check_action("review_detail", ()):
+                lines.extend(
+                    [
+                        "↑ / ↓  Select a review row    Enter  Open details",
+                        "Y  Approve    N  Archive with confirmation",
+                    ]
+                )
+            if screen.check_action("undo_rejection", ()):
+                lines.append("U  Undo the last archive")
+        elif isinstance(screen, ConfigEditorScreen):
+            lines = [
+                "CONFIG",
+                "F1 Capture   F2 Retrieval   F3 Integrations   F4 Advanced",
+                "Ctrl+S  Save changes when Save is enabled",
+                "Esc  Return to Dashboard",
+            ]
+        elif isinstance(screen, ActionsScreen):
+            lines = [
+                "ACTIONS",
+                "F1 Inspection   F2 Maintenance   F3 Benchmarks   F4 Removal",
+                "↑ / ↓  Select a command    Enter  Run the focused command",
+                "L  Switch between output and commands",
+                "Esc  Return to Dashboard",
+            ]
+        elif isinstance(screen, WizardScreen):
+            lines = [
+                "SETUP WIZARD",
+                "Tab  Move through the current stage",
+                "Enter  Activate the focused button",
+                "Esc  Close the log or return to Dashboard",
+            ]
+        lines.extend(
+            [
+                "",
+                "NAVIGATION",
+                "D Dashboard    C Config    A Actions    W Wizard",
+                "/ or Ctrl+P  Search     ?  Help     Q  Quit",
+                "Tab / Shift+Tab  Move focus",
+                "",
+                "SEARCH",
+                "↑ / ↓  Select a result    Enter  Open or run it",
+                "Navigate opens a screen. Action runs a TUI command.",
+                "CLI reference opens terminal command help.",
+                "Esc  Close Search",
+            ]
+        )
+        self.push_screen(ReferenceDialog("KEYBOARD SHORTCUTS", "\n".join(lines).lstrip()))
 
     def switch_screen(self, screen_name: str) -> None:
-        """Switch to a named screen, creating it if needed.
-
-        Intercepts navigation away from a dirty Config editor with a confirm
-        dialog so unsaved edits are not silently discarded.
-        """
-        current = self.screen
-        if isinstance(current, ConfigEditorScreen) and current.is_dirty and screen_name != "config":
-
-            def _after(discard: bool | None) -> None:
-                if discard:
-                    current.mark_clean()
-                    self._do_switch_screen(screen_name)
-
-            self.push_screen(ConfirmDiscardModal(), _after)
+        """Switch to a named screen, guarding unsaved Config edits."""
+        if screen_name == "dashboard" and isinstance(self.screen, DashboardScreen):
+            self.screen.action_home()
             return
-        self._do_switch_screen(screen_name)
+        if screen_name == "config" and isinstance(self.screen, ConfigEditorScreen):
+            return
+        self._leave_config(lambda: self._do_switch_screen(screen_name))
+
+    def action_quit(self) -> None:
+        self._leave_config(self.exit)
+
+    def _leave_config(self, proceed: Callable[[], None]) -> None:
+        current = self.screen
+        if isinstance(current, ConfigEditorScreen):
+            if current.is_saving or current.is_reloading:
+                self.notify("Wait for the current settings operation to finish.")
+                return
+            if current.is_dirty:
+
+                def after(discard: bool | None) -> None:
+                    if discard:
+                        current.discard(proceed)
+
+                self.push_screen(ConfirmDiscardModal(), after)
+                return
+        proceed()
 
     def _do_switch_screen(self, screen_name: str) -> None:
         try:
@@ -181,3 +248,8 @@ class BrainkmConfigureApp(App):
         except Exception:
             pass
         self.push_screen(screen_name)
+        if screen_name == "dashboard":
+            dashboard = self.get_screen("dashboard")
+            if isinstance(dashboard, DashboardScreen) and dashboard.is_mounted:
+                dashboard.action_home()
+                dashboard.action_refresh()

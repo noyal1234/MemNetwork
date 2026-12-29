@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from brainkm.bench.evidence import retrieved_text
 from brainkm.bench.results import BenchCaseResult, BenchSuiteResult
 from brainkm.models.brain_config import BrainConfig, BudgetConfig, RecallConfig
 from brainkm.services.abstention_calibrate import FixtureNode, seed_fixture_corpus
@@ -186,13 +187,17 @@ def evaluate_token_case(
     missing_required = [node_id for node_id in case.must_include if node_id not in included]
     cap_ok = pack_tokens <= max_pack_tokens
     reduction_ok = reduction >= min_reduction_pct
-    coverage_ok = not missing_required
+    coverage_ok = bool(retrieved_text(pack)) and not missing_required
     passed = cap_ok and reduction_ok and coverage_ok
 
     detail = (
         f"pack={pack_tokens} baseline={baseline} "
-        f"reduction={reduction:.0%} omitted={len(pack.truncation.omitted_ids)}"
+        f"omitted={len(pack.truncation.omitted_ids)}"
     )
+    if coverage_ok:
+        detail += f" reduction={reduction:.2%}"
+    else:
+        detail += " insufficient_evidence"
     if missing_required:
         detail += f" missing={','.join(missing_required)}"
     return BenchCaseResult(name=case.name, passed=passed, detail=detail)
@@ -226,12 +231,16 @@ def evaluate_live_token_case(
     reduction = 1.0 - (pack_tokens / baseline) if baseline > 0 else 0.0
     cap = config.budget.total_tokens
     memory_count = len(pack.truncation.included_ids)
-    passed = pack_tokens <= cap and payload_tokens <= cap
+    passed = bool(retrieved_text(pack)) and pack_tokens <= cap and payload_tokens <= cap
     detail = (
         f"pack={pack_tokens}/{cap} payload={payload_tokens}/{cap} baseline={baseline} "
-        f"reduction={reduction:.0%} included={memory_count} "
+        f"included={memory_count} "
         f"omitted={len(pack.truncation.omitted_ids)}"
     )
+    if passed:
+        detail += f" reduction={reduction:.2%}"
+    elif not memory_count:
+        detail += " no_evidence"
     return BenchCaseResult(name=case.name, passed=passed, detail=detail)
 
 
@@ -290,7 +299,10 @@ def probe_context_pack(
         parts.append(f"abstained={abstained}")
         if baseline is not None and reduction is not None:
             parts.insert(1, f"baseline={baseline}")
-            parts.insert(2, f"reduction={reduction:.0%}")
+            if retrieved_text(pack):
+                parts.insert(2, f"reduction={reduction:.2%}")
+            else:
+                parts.append("no_evidence")
         if pack.truncation.omitted_ids:
             parts.append(f"omitted_ids={','.join(pack.truncation.omitted_ids[:5])}")
             if len(pack.truncation.omitted_ids) > 5:
@@ -512,6 +524,8 @@ def format_token_summary(result: BenchSuiteResult) -> str:
     """Append aggregate savings line for token suite output."""
     if result.suite not in {"token", "token-live"} or not result.cases:
         return ""
+    if result.passed != result.total:
+        return f"Savings withheld: {result.total - result.passed}/{result.total} cases failed."
     reductions: list[float] = []
     for case in result.cases:
         if "reduction=" in case.detail:
@@ -524,4 +538,4 @@ def format_token_summary(result: BenchSuiteResult) -> str:
     if not reductions:
         return ""
     avg = sum(reductions) / len(reductions)
-    return f"Average pack-vs-file reduction: {avg:.0%} across {len(reductions)} cases"
+    return f"Average pack-vs-file reduction: {avg:.2%} across {len(reductions)} cases"

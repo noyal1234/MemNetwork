@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from textual.command import CommandPalette
+from textual.widgets import Input, OptionList, Static
 
 from brainkm.tui.app import BrainkmConfigureApp
 from brainkm.tui.screens.config_editor import ConfigEditorScreen
@@ -11,6 +13,7 @@ from brainkm.tui.widgets.command_palette import (
     BrainkmCommandProvider,
     enumerate_cli_commands,
 )
+from brainkm.tui.widgets.confirm_modal import ConfirmDiscardModal
 
 
 def test_enumerate_cli_commands_finds_grouped_and_flat_commands() -> None:
@@ -73,3 +76,77 @@ def test_review_cli_commands_route_to_dashboard() -> None:
     assert _COMMAND_TO_SCREEN["review list"] == "dashboard"
     assert _COMMAND_TO_SCREEN["review approve"] == "dashboard"
     assert _COMMAND_TO_SCREEN["review reject"] == "dashboard"
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+async def test_search_and_contextual_help_preserve_config_draft(tui_project: Path, size) -> None:
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=size) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        config = app.screen
+        key = config.query_one("#field-groq-api-key", Input)
+        key.value = "gsk_test_draft"
+        await pilot.pause()
+        assert config.is_dirty
+
+        await pilot.press("question_mark")
+        await pilot.pause()
+        guide = app.screen
+        content = guide.query_one("#reference-content")
+        text = str(content.query_one(Static).render())
+        assert "F1 Capture" in text and "F1 Inspection" not in text
+        assert "Y  Approve" not in text
+        close = guide.query_one("#reference-close")
+        assert guide.can_view_entire(close)
+        await pilot.press("end")
+        await pilot.pause()
+        assert guide.can_view_entire(close)
+        await pilot.click("#reference-close")
+        assert app.screen is config
+
+        await pilot.press("ctrl+p", *"version")
+        await pilot.pause(0.5)
+        assert isinstance(app.screen, CommandPalette)
+        assert "CLI reference · brainkm version" in visible_text(app)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert "brainkm version --help" in visible_text(app)
+        await pilot.press("escape")
+        assert app.screen is config and key.value == "gsk_test_draft"
+
+        await pilot.press("slash", *"quit")
+        await pilot.pause(0.5)
+        assert "Action · Quit" in visible_text(app)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmDiscardModal)
+        await pilot.press("escape")
+        assert app.screen is config and config.is_dirty
+        assert key.value == "gsk_test_draft"
+        assert not (tui_project / ".env").exists()
+
+
+def visible_text(app: BrainkmConfigureApp) -> str:
+    return "\n".join(strip.text for strip in app.screen._compositor.render_strips())
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+async def test_search_distinguishes_graph_action_from_cli_alias(tui_project: Path, size) -> None:
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=size) as pilot:
+        await pilot.press("slash", *"graph", "space", *"status")
+        await pilot.pause(0.5)
+        text = visible_text(app)
+        assert "Action · Graph Status" in text
+        assert "Navigate · brainkm graph status" in text
+        results = app.screen.query_one(OptionList)
+        results.highlighted = next(
+            index
+            for index in range(results.option_count)
+            if "Action · Graph Status" in str(results.get_option_at_index(index).prompt)
+        )
+        await pilot.press("enter")
+        await pilot.pause(0.5)
+        assert "diagnostics" in app.screen.classes
+        assert app.screen.can_view_entire(app.screen.query_one("#graph-panel"))

@@ -5,12 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
+from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
-
-from brainkm.tui.theme import bracket_label, escape_markup
 
 ReviewDetailAction = Literal["approve", "reject"]
 
@@ -70,7 +69,7 @@ class ReviewDetailModal(ModalScreen[ReviewDetailAction | None]):
     BINDINGS = [
         ("escape", "close", "Close"),
         ("y", "approve", "Approve"),
-        ("n", "reject", "Reject"),
+        ("n", "reject", "Archive"),
     ]
 
     def __init__(
@@ -91,47 +90,44 @@ class ReviewDetailModal(ModalScreen[ReviewDetailAction | None]):
             confidence=confidence,
         )
 
+    @property
+    def record_title(self) -> str:
+        return self._detail["title"]
+
+    def on_resize(self, event: events.Resize) -> None:
+        self.set_class(event.size.width < 100 or event.size.height < 32, "compact-review")
+
     def compose(self) -> ComposeResult:
-        d = self._detail
+        detail = self._detail
         with Vertical(id="review-detail-box"):
-            yield Static(
-                escape_markup("Review detail"),
-                classes="modal-title",
-            )
-            yield Static(
-                escape_markup(
-                    f"ID: {d['node_id']}\n"
-                    f"Subtype: {d['subtype']}    Confidence: {d['confidence']}\n"
-                    f"Source: {d['source']}    Path: {d['path']}"
-                ),
-                classes="modal-meta",
-            )
-            yield Static(
-                escape_markup(f"Title: {d['title']}"),
-                classes="modal-title-line",
-            )
+            yield Static("PENDING REVIEW", classes="modal-title")
             with VerticalScroll(id="review-detail-body-scroll"):
-                yield Static(
-                    escape_markup(d["body"]),
-                    id="review-detail-body",
-                    classes="modal-body",
-                )
+                with Horizontal(id="review-columns"):
+                    with Vertical(id="review-content"):
+                        yield Static(self.record_title, id="review-record-title", markup=False)
+                        yield Static(
+                            f"{detail['subtype']}   ·   Confidence {detail['confidence']}",
+                            id="review-confidence",
+                            markup=False,
+                        )
+                        yield Static(detail["body"], id="review-detail-body", markup=False)
+                    with Vertical(id="review-provenance"):
+                        yield Static("PROVENANCE", classes="modal-title")
+                        for key, label in (
+                            ("source", "Source"),
+                            ("path", "Path"),
+                            ("node_id", "ID"),
+                        ):
+                            value = detail[key] if detail[key] != "—" else "Not recorded"
+                            yield Static(f"{label}   {value}", id=f"review-{key}", markup=False)
             yield Static(
-                escape_markup("y approve · n reject · Esc close"),
+                "Approve sets confidence to 1.00. Archive asks for confirmation.",
                 classes="modal-hint",
             )
             with Horizontal(classes="modal-buttons"):
-                yield Button(bracket_label("Close"), id="btn-review-close")
-                yield Button(
-                    bracket_label("Reject"),
-                    id="btn-review-reject",
-                    classes="-error",
-                )
-                yield Button(
-                    bracket_label("Approve"),
-                    id="btn-review-approve",
-                    classes="-primary",
-                )
+                yield Button("Esc  Close", id="btn-review-close")
+                yield Button("N  Archive", id="btn-review-reject")
+                yield Button("Y  Approve", id="btn-review-approve")
 
     def action_close(self) -> None:
         self.dismiss(None)

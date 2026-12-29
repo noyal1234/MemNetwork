@@ -129,3 +129,14 @@ def test_scorecard_render_and_ndjson(tmp_path: Path) -> None:
     out = tmp_path / "runs.ndjson"
     write_ndjson(out, records)
     assert out.read_text(encoding="utf-8").count("\n") == 2
+
+
+def test_failed_agent_cannot_pass_an_already_satisfied_checker() -> None:
+    record = EndTaskRunRecord(
+        task_id="existing", task_class="change", arm="without", repeat=1,
+        passed=True, grade_detail="file exists", grade_method="checker",
+        context_tokens=None, input_tokens=None, output_tokens=None, tokens_proxy=None,
+        wall_ms=10, tool_calls=0, status="error",
+    )
+    assert not record.passed
+    assert "error" in record.grade_detail

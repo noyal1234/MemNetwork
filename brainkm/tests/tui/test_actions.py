@@ -173,3 +173,99 @@ async def test_export_writes_to_this_projects_brain_dir(tui_project: Path) -> No
         exports_dir = tui_project / ".brain" / "exports"
         assert exports_dir.is_dir()
         assert list(exports_dir.glob("*.md"))
+
+
+async def test_compact_actions_show_full_labels_and_visible_graph_output(tui_project: Path) -> None:
+    from textual.widgets import Button
+
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("a")
+        await pilot.pause()
+        screen = app.screen
+        for name in ("graph-sync", "graph-status", "bench-token", "bench-abstention"):
+            button = screen.query_one(f"#btn-{name}", Button)
+            assert button.content_size.width >= button.label.cell_length
+        await pilot.click("#btn-graph-status")
+        await pilot.pause(0.7)
+        log = screen.query_one("#action-log-richlog")
+        assert screen.can_view_partial(log)
+        assert log.has_focus
+        assert any("graph_available" in line.text for line in log.lines)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+async def test_actions_navigation_output_and_safe_removal(tui_project: Path, size) -> None:
+    from textual.widgets import Checkbox
+
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=size) as pilot:
+        await pilot.press("a")
+        await pilot.pause()
+        screen = app.screen
+        picker = screen.query_one("#action-picker")
+        log = screen.log_panel.rich_log
+        if size[0] == 80:
+            assert picker.region.bottom <= log.region.y
+        else:
+            assert picker.region.right <= log.region.x
+        commands = list(screen.query("#action-buttons Button"))
+        assert len(commands) == 16
+        for button in commands:
+            assert button.has_focus
+            assert button.content_size.width >= button.label.cell_length
+            assert picker.scrollable_content_region.contains_region(button.region)
+            await pilot.press("down")
+            await pilot.pause(0.2)
+        for number, target in [(2, "graph-sync"), (3, "bench-token"), (4, "uninstall")]:
+            await pilot.press(f"f{number}")
+            await pilot.pause()
+            assert screen.query_one(f"#btn-{target}").has_focus
+        await pilot.press("enter")
+        await pilot.pause()
+        assert not app.screen.query_one("#uninstall-purge", Checkbox).value
+        for name in ("cancel", "confirm"):
+            button = app.screen.query_one(f"#btn-uninstall-{name}")
+            assert app.screen.region.contains_region(button.region)
+        await pilot.press("escape", "f1", "enter")
+        await pilot.pause(0.6)
+        assert log.has_focus
+        assert "Complete  ·  Graph Status" in str(screen.query_one(".log-title").render())
+        assert any("graph_available" in line.text for line in log.lines)
+        await pilot.press("l")
+        assert commands[0].has_focus
+        await pilot.press("l")
+        assert log.has_focus
+
+
+async def test_running_command_survives_resize_and_reports_failure(
+    tui_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from threading import Event
+
+    finish = Event()
+
+    def check_graph(*args, **kwargs):
+        finish.wait(timeout=8)
+        raise ValueError("Graph unavailable")
+
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("a")
+        monkeypatch.setattr("brainkm.services.graphify_sync.build_graph_status", check_graph)
+        screen = app.screen
+        await pilot.press("f3", "l", "l")
+        assert screen.query_one("#btn-bench-token").has_focus
+        await pilot.press("f1", "enter")
+        title = screen.query_one(".log-title")
+        try:
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            assert "Running  ·  Graph Status" in str(title.render())
+            assert screen.can_view_partial(screen.log_panel.rich_log)
+        finally:
+            finish.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert "Failed  ·  Graph Status" in str(title.render())
+        assert any("Graph unavailable" in line.text for line in screen.log_panel.rich_log.lines)

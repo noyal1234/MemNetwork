@@ -132,3 +132,15 @@ def test_has_codex_auth_respects_api_key(monkeypatch) -> None:
     monkeypatch.setenv("CODEX_API_KEY", "sk-test")
     assert bench.has_codex_auth() is True
     monkeypatch.delenv("CODEX_API_KEY", raising=False)
+
+
+def test_adaptive_routing_does_not_force_an_mcp_call(capsys) -> None:
+    import pytest
+
+    bench = _load()
+    args = ["--dry-run", "--codex-bin", "codex", "--adaptive-routing"]
+    assert bench.main(args) == 0
+    assert "routing=adaptive" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as conflict:
+        bench.main([*args, "--require-mcp"])
+    assert conflict.value.code == 2

@@ -11,7 +11,13 @@ description: >-
 brainkm is this project's brain (`.brain/brain.db`). It complements Grep and project
 search — it does not replace them.
 
-## Use first
+## When to use memory
+
+Use source search for definitions, current defaults, targeted reads, routine tests and
+mechanical edits. Skip memory when the source or recent verified context answers the
+question. For missing history, project conventions, cross-file impact or unfamiliar
+multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
+unless the question or evidence changes.
 
 | Question | Tool |
 |----------|------|
@@ -22,25 +28,15 @@ search — it does not replace them.
 | What did we learn about `auth.ts`? | `recall` / `context_pack` with that path in the query |
 | Pin, correct, or archive durable truth | `remember` (`action=pin\|correct\|archive`; hooks are primary capture) |
 | Prior recall/pack node was clearly the answer or wrong | `feedback` (`signal=used\|wrong` on those `node_id`s; skip routine packs) |
-| **Something is broken** — error text, traceback, "not firing", "went silent" | `recall` with the raw error/symptom **first**, before hand-debugging |
+| Recurring failure or unexplained regression | `recall` with a sanitized symptom if prior fixes may help |
 | "This worked before — what broke it?" | `trace_changes` (regression bisect) |
 | You just solved a non-obvious failure | `remember` (`subtype=error`) — else it stays a raw chunk and won't rank |
 
-## MUST (Claude Code)
+## Deferred tools
 
-1. Blast-radius / call/import flow: you **MUST** call `traverse` — never text search alone.
-2. Decisions / "why X": you **MUST** call `recall`. The SessionStart pack is a hint only —
-   never a substitute for the live call, even if it looks like it already answers the question.
-3. Before opening 3+ files for one task: you **MUST** call `context_pack`, then verify in source.
-4. "What changed in this file and why": you **MUST** call `trace_changes`.
-5. SessionStart pack is frozen — if insufficient, you **MUST** still call the live tool.
-   Tools are deferred: call `ToolSearch` **once** at session start to load all seven brainkm
-   schemas, not per-tool. Pass `session_id` on every call.
-
-**Bypass is narrow, not a default:** only a pure mechanical edit (typo, rename, formatting)
-with zero judgment calls. Anything touching more than one file, changing behavior, or requiring
-you to explain *why*/*what breaks*/*what changed* is not this case — call the tool. When in
-doubt, call it.
+Use `ToolSearch` once when a brainkm tool is first needed. Pass `session_id` from the
+hook on each call. The session snapshot is frozen. Refresh stale or incomplete evidence
+when a decision depends on it.
 
 ## Rules
 

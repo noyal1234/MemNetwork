@@ -297,6 +297,8 @@ async def test_review_queue_approve_flow(tui_project: Path) -> None:
         table = app.screen.query_one("#review-table", ReviewTable)
         assert table.get_selected_node_id() == node_id
 
+        table.table.focus()
+        await pilot.pause()
         await pilot.press("y")
         await pilot.pause(0.8)
 
@@ -314,11 +316,32 @@ async def test_review_queue_reject_flow(tui_project: Path) -> None:
         table = app.screen.query_one("#review-table", ReviewTable)
         assert table.get_selected_node_id() == node_id
 
+        table.table.focus()
+        await pilot.pause()
+        pending_path = tui_project / ".brain" / "pending" / f"{node_id}.json"
+        original = pending_path.read_bytes()
         await pilot.press("n")
+        assert "Test decision needing review" in str(app.screen.query_one(".modal-body").render())
+        await pilot.press("escape")
+        assert pending_path.read_bytes() == original
+        await pilot.press("n")
+        await pilot.click("#btn-discard-confirm")
         await pilot.pause(0.8)
 
         pending_path = tui_project / ".brain" / "pending" / f"{node_id}.json"
         assert not pending_path.exists()
+
+        from brainkm.services.memory import get_node
+
+        conn = connect(tui_project / ".brain" / "brain.db")
+        try:
+            assert get_node(conn, node_id).valid_until is not None
+            await pilot.press("u")
+            await pilot.pause(0.8)
+            assert pending_path.read_bytes() == original
+            assert get_node(conn, node_id).valid_until is None
+        finally:
+            conn.close()
 
 
 async def test_dashboard_worker_error_renders_panel_error(tui_project: Path) -> None:
@@ -385,3 +408,94 @@ async def test_status_panel_rapid_refresh_does_not_duplicate_rows(
         rendered = str(body.render())
         assert "mode-4" in rendered
         assert "mode-0" not in rendered
+
+
+async def test_review_shortcuts_leave_unfocused_queue_and_rows_untouched(tui_project: Path) -> None:
+    node_id = "01J7UNFOCUSED0000000001"
+    _seed_pending_review_item(tui_project, node_id)
+    pending_path = tui_project / ".brain" / "pending" / f"{node_id}.json"
+    original = pending_path.read_bytes()
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(100, 36)) as pilot:
+        await pilot.pause(0.7)
+        table = app.screen.query_one("#review-table", ReviewTable)
+        assert table.get_selected_node_id() == node_id
+        assert not table.table.has_focus
+        for key in ("n", "y"):
+            await pilot.press(key)
+            await pilot.pause(0.4)
+            assert pending_path.read_bytes() == original
+            conn = connect(tui_project / ".brain" / "brain.db")
+            try:
+                row = conn.execute(
+                    "SELECT confidence, valid_until FROM nodes WHERE id = ?", (node_id,)
+                ).fetchone()
+                assert tuple(row) == (0.4, None)
+            finally:
+                conn.close()
+
+
+async def test_dashboard_graph_reports_missing_graph(tui_project: Path) -> None:
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.7)
+        status = app.screen.query_one("#brain-status-body")
+        assert "Not built" in str(status.render())
+        assert app.screen.query_one("#btn-graph-sync", Button)
+
+
+async def test_review_retains_visible_title_and_focus_after_narrow_resize(
+    tui_project: Path,
+) -> None:
+    _seed_pending_review_item(tui_project)
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.6)
+        screen = app.screen
+        review = screen.query_one("#review-table", ReviewTable)
+        review.table.focus()
+        await pilot.pause()
+        for width, height in ((80, 24), (60, 20)):
+            await pilot.resize_terminal(width, height)
+            await pilot.pause()
+            assert review.table.has_focus
+            assert screen.can_view_partial(review.table)
+            title = screen.query_one("#review-title")
+            assert title.content_size.width >= len("Review Queue (1)")
+            assert review.table.get_row_at(0)[0] == "Test decision needing review"
+
+
+async def test_overview_and_graph_output_fit_both_sizes(tui_project: Path) -> None:
+    _seed_pending_review_item(tui_project)
+    conn = connect(tui_project / ".brain" / "brain.db")
+    try:
+        conn.execute(
+            "UPDATE nodes SET source='capture_episode:rules', created_at='2026-01-02T03:04:00Z'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.workers.wait_for_complete()
+        screen = app.screen
+        for size in ((80, 24), (120, 40), (80, 24)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            overview = screen.query_one("#overview").region
+            queue = screen.query_one("#review-section").region
+            viewport = screen.query_one("#dashboard-container").scrollable_content_region
+            assert viewport.contains_region(overview)
+            assert viewport.contains_region(queue)
+            assert "2026-01-02 03:04 UTC" in str(screen.query_one("#summary").render())
+            if size[0] == 80:
+                assert overview.bottom <= queue.y
+            else:
+                assert overview.right <= queue.x
+                assert "Confidence 40%" in str(screen.query_one("#decision-preview").render())
+            await pilot.click("#home-graph")
+            await pilot.pause(0.4)
+            assert viewport.contains_region(screen.query_one("#graph-panel").region)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert screen.query_one("#home-graph").has_focus

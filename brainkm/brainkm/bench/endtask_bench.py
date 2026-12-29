@@ -64,6 +64,12 @@ class EndTaskRunRecord:
     # as tool_calls + 1 (see endtask_protocol.resolve_model_rounds).
     model_rounds: int | None = None
 
+    def __post_init__(self) -> None:
+        # A checkout can satisfy a file checker even when the agent never ran.
+        if self.passed and not self.dry_run and (self.status != "finished" or self.error):
+            self.passed = False
+            self.grade_detail = f"agent_error({self.status}): {self.grade_detail}"
+
 
 @dataclass
 class EndTaskPlan:

@@ -15,7 +15,7 @@ even when its per-round context is smaller.
 
 1.2 therefore reports both:
 
-* ``mean_prompt_tokens`` — cumulative billed input (the real $ cost).
+* ``mean_prompt_tokens`` — cumulative input before pricing adjustments.
 * ``mean_tokens_per_round`` — cumulative / rounds (context size per model call).
 
 ``model_rounds`` is derived as ``tool_calls + 1``: the host issues one model call
@@ -327,6 +327,7 @@ def _arm_protocol_stats(
             "n": 0,
             "passed": 0,
             "rate": None,
+            "measured": 0,
             "mean_prompt_tokens": None,
             "mean_tokens_per_round": None,
             "mean_rounds": None,
@@ -353,6 +354,7 @@ def _arm_protocol_stats(
         "n": len(subset),
         "passed": passed,
         "rate": passed / len(subset),
+        "measured": len(tok_vals),
         "mean_prompt_tokens": (sum(tok_vals) / len(tok_vals)) if tok_vals else None,
         "mean_tokens_per_round": (
             (sum(per_round_vals) / len(per_round_vals)) if per_round_vals else None
@@ -386,7 +388,10 @@ def render_protocol_markdown(
         if not manifest.tokens_supported:
             return "N/A"
         t = stats.get("mean_prompt_tokens")
-        return "—" if t is None else f"{t:.0f}"
+        value = "—" if t is None else f"{t:.0f}"
+        if stats["measured"] < stats["n"]:
+            value += f" ({stats['measured']}/{stats['n']} measured)"
+        return value
 
     def _fmt_round_tok(stats: dict[str, Any]) -> str:
         if not manifest.tokens_supported:
@@ -397,6 +402,8 @@ def render_protocol_markdown(
     def _delta_note(key: str) -> str:
         """Signed comparison of with-arm vs without-arm on one token metric."""
         if not manifest.tokens_supported:
+            return ""
+        if any(s["measured"] != s["n"] for s in (with_s, without_s)):
             return ""
         w_raw, wo_raw = with_s.get(key), without_s.get(key)
         if w_raw is None or wo_raw is None or float(wo_raw) <= 0:
@@ -413,7 +420,11 @@ def render_protocol_markdown(
 
     integrity = "ok"
     with_recs = [r for r in report.records if r.arm == "with_brainkm" and not r.dry_run]
-    if with_recs and with_s["mcp_ok_n"] == 0:
+    if any(r.arm == "without" and r.mcp_calls for r in report.records):
+        integrity = "INVALID — control arm used MCP"
+    elif "routing=adaptive" in manifest.notes:
+        integrity = "Adaptive routing. With-arm mcp_ok counts usage only. Skips are allowed."
+    elif with_recs and with_s["mcp_ok_n"] == 0:
         integrity = "INVALID — no with_brainkm run recorded MCP (session_activity)"
     elif with_recs and with_s["mcp_ok_n"] < with_s["n"]:
         integrity = f"PARTIAL — mcp_ok {with_s['mcp_ok_n']}/{with_s['n']} on with-arm"
@@ -465,13 +476,9 @@ def render_protocol_markdown(
     if manifest.tokens_supported:
         lines.extend(
             [
-                "> **Reading the token columns.** Hosts bill `input_tokens` cumulatively "
-                "across model round-trips — every tool result re-sends the whole "
-                "conversation. **Cumulative prompt tokens** is therefore the real $ cost "
-                "but scales with round count, so it cannot be read as \"this arm sends more "
-                "context\". **Tokens / round** (cumulative ÷ rounds) is the like-for-like "
-                "context-size comparison. When the two columns disagree in sign, the "
-                "difference is tool-call count, not pack size.",
+                "> Cumulative input includes repeated context across rounds. "
+                "Tokens per round divide that total by model rounds. "
+                "Actual cost also depends on caching, output and provider pricing.",
                 "",
             ]
         )

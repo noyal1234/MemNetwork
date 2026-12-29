@@ -17,7 +17,7 @@ Survive chat compaction — share memory across Cursor, Antigravity, Claude Code
     <td><a href="brainkm/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" /></a></td>
     <td><a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-red?style=flat-square" alt="License" /></a></td>
     <td><a href="docs/FEATURES.md"><img src="https://img.shields.io/badge/MCP-8%20tools-1a2332?style=flat-square" alt="MCP" /></a></td>
-    <td><a href="docs/BENCHMARKS.md"><img src="https://img.shields.io/badge/token%20reduction-95.2%25-2d6a4f?style=flat-square" alt="Token Reduction" /></a></td>
+    <td><a href="docs/BENCHMARKS.md"><img src="https://img.shields.io/badge/pack%20vs%20file%20dump-95.2%25-2d6a4f?style=flat-square" alt="Pack vs file dump" /></a></td>
     <td><a href="docs/benchmarks/2026-07-21-footprint.md"><img src="https://img.shields.io/badge/idle-~55--70MB%20RAM-2d6a4f?style=flat-square" alt="Footprint" /></a></td>
   </tr>
   <tr>
@@ -89,7 +89,10 @@ Same method on the Cursor-framed `compare` suite averages **~94%**.
 |------|---------|---------------------|--------|------------------------|
 | **Cursor** | `endtask_v1` | **18/18** / 17/18 | **18/18** | **−30%** (71 115 vs 102 091) |
 | **Antigravity** | `endtask_v1` | **18/18** / 12/18 | **18/18** | N/A (print-mode) |
+| **Codex** | [`endtask_v1`](docs/benchmarks/2026-08-02-endtask-codex-core.md) | 16/18 / 17/18 | 18/18 | **+113%** cumulative |
 | **Codex** | `endtask_memory_v1` | **18/18** / 2/18 | **18/18** | **−17%** cum. / **−10%** per round |
+
+These historical trials prompted agents to use memory. The [routing replay](docs/benchmarks/routing-replay.md) measures automatic hook overhead separately. The original Cursor control includes one checker pass on an agent error with missing usage.
 
 Every pack stays under the hard **1,500-token** cap. Typical latency: **~13–18 ms**. Idle shared server: **~55–70 MB RAM**.
 

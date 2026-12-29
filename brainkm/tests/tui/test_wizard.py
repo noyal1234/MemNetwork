@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from brainkm.tui.app import BrainkmConfigureApp
 from brainkm.tui.screens.wizard import (
     STEP_APIKEY,
@@ -18,6 +20,7 @@ from brainkm.tui.screens.wizard import (
     STEP_SEMANTIC,
     STEP_VIZ_LLM,
     STEPS,
+    WizardScreen,
     format_client_tips,
     format_install_description,
 )
@@ -58,6 +61,29 @@ def test_detect_wired_clients_finds_cursor_and_antigravity(tmp_path: Path) -> No
     assert detect_wired_clients(tmp_path) == ["cursor", "antigravity"]
 
 
+async def _confirm_project(pilot) -> None:
+    await pilot.pause()
+    assert pilot.app.screen.query_one("#step-project").display
+    await pilot.click("#btn-wizard-run")
+    await pilot.pause(0.25)
+    assert pilot.app.screen.query_one("#step-client").display
+
+
+async def _run_option(pilot) -> None:
+    await pilot.click("#btn-wizard-run")
+    await pilot.app.workers.wait_for_complete()
+    await pilot.pause(0.25)
+
+
+async def _open_optional_setup(pilot) -> None:
+    await _run_option(pilot)  # Review
+    await _run_option(pilot)  # Install
+    assert pilot.app.screen.query_one("#step-done").display
+    await pilot.click("#btn-wizard-options")
+    await pilot.pause(0.25)
+    assert pilot.app.screen.query_one("#step-doctor").display
+
+
 async def test_wizard_preselects_already_wired_apps(tmp_path: Path) -> None:
     """Re-run must tick Cursor+Antigravity when both are already on disk — not Cursor-only."""
     from textual.widgets import Checkbox
@@ -69,7 +95,7 @@ async def test_wizard_preselects_already_wired_apps(tmp_path: Path) -> None:
 
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_CLIENT
         assert screen._selected_apps == ["cursor", "antigravity"]
@@ -84,19 +110,19 @@ async def test_wizard_preselects_already_wired_apps(tmp_path: Path) -> None:
 
 
 async def test_wizard_is_initial_screen_for_fresh_project(tmp_path: Path) -> None:
-    """`_check_project` (step 0) auto-advances on mount → land on agent client."""
+    """Project stays visible until confirmed."""
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
         await pilot.pause(0.3)
         screen = app.screen
-        assert screen._current_step == STEPS.index(STEP_CLIENT)
-        assert STEPS[screen._current_step] == STEP_CLIENT
+        assert screen._current_step == STEPS.index(STEP_PROJECT)
+        assert STEPS[screen._current_step] == STEP_PROJECT
 
 
 async def test_wizard_client_then_install_scaffolds_project(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         assert STEPS[app.screen._current_step] == STEP_CLIENT
 
         await pilot.click("#btn-wizard-run")  # confirm default cursor client
@@ -108,7 +134,7 @@ async def test_wizard_client_then_install_scaffolds_project(tmp_path: Path) -> N
         await pilot.pause(2.0)
 
         screen = app.screen
-        assert STEPS[screen._current_step] == "step-doctor"
+        assert STEPS[screen._current_step] == "step-done"
         assert (tmp_path / ".brain").is_dir()
         assert (tmp_path / ".cursor" / "hooks.json").is_file()
         cfg = json.loads((tmp_path / ".brain" / "config.json").read_text(encoding="utf-8"))
@@ -119,7 +145,7 @@ async def test_wizard_client_then_install_scaffolds_project(tmp_path: Path) -> N
 async def test_wizard_claude_client_install(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_CLIENT
 
@@ -148,7 +174,7 @@ async def test_wizard_claude_client_install(tmp_path: Path) -> None:
 async def test_wizard_multi_app_uses_shared_http(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         screen = app.screen
         from textual.widgets import Checkbox
 
@@ -176,7 +202,7 @@ async def test_wizard_install_description_matches_selected_apps(
 
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_CLIENT
 
@@ -199,11 +225,11 @@ async def test_wizard_install_description_matches_selected_apps(
 async def test_wizard_distill_mode_selection_writes_config(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         # client -> install -> doctor -> semantic
-        for _ in range(4):
-            await pilot.click("#btn-wizard-run")
-            await pilot.pause(1.5)
+        await _open_optional_setup(pilot)
+        await _run_option(pilot)  # Hardware doctor
+        await _run_option(pilot)  # Default semantic choice
 
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_DISTILL
@@ -232,11 +258,10 @@ async def test_wizard_distill_mode_selection_writes_config(tmp_path: Path) -> No
 async def test_wizard_semantic_skip_advances(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         # client, install, doctor → semantic
-        for _ in range(3):
-            await pilot.click("#btn-wizard-run")
-            await pilot.pause(1.5)
+        await _open_optional_setup(pilot)
+        await _run_option(pilot)  # Hardware doctor
 
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_SEMANTIC
@@ -248,13 +273,13 @@ async def test_wizard_semantic_skip_advances(tmp_path: Path) -> None:
 async def test_wizard_cursor_cli_skip_advances(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         # client, install, doctor, semantic, distill (explicit cursor)
-        for step in range(5):
-            if step == 4:
-                await pilot.click("#radio-distill-cursor")
-            await pilot.click("#btn-wizard-run")
-            await pilot.pause(1.5)
+        await _open_optional_setup(pilot)
+        await _run_option(pilot)  # Hardware doctor
+        await _run_option(pilot)  # Default semantic choice
+        await pilot.click("#radio-distill-cursor")
+        await _run_option(pilot)
 
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_CURSOR_CLI
@@ -269,12 +294,12 @@ async def test_wizard_cursor_cli_run_with_mocked_install(tmp_path: Path) -> None
 
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
-        for step in range(5):
-            if step == 4:
-                await pilot.click("#radio-distill-cursor")
-            await pilot.click("#btn-wizard-run")
-            await pilot.pause(1.5)
+        await _confirm_project(pilot)
+        await _open_optional_setup(pilot)
+        await _run_option(pilot)  # Hardware doctor
+        await _run_option(pilot)  # Default semantic choice
+        await pilot.click("#radio-distill-cursor")
+        await _run_option(pilot)
 
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_CURSOR_CLI
@@ -318,13 +343,13 @@ async def test_wizard_claude_cli_step_auto_skipped_when_claude_not_selected(
     """Default apps=["cursor"]: Claude CLI step is irrelevant and auto-skipped."""
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         # client, install, doctor, semantic, distill (explicit cursor)
-        for step in range(5):
-            if step == 4:
-                await pilot.click("#radio-distill-cursor")
-            await pilot.click("#btn-wizard-run")
-            await pilot.pause(1.5)
+        await _open_optional_setup(pilot)
+        await _run_option(pilot)  # Hardware doctor
+        await _run_option(pilot)  # Default semantic choice
+        await pilot.click("#radio-distill-cursor")
+        await _run_option(pilot)
 
         screen = app.screen
         assert STEPS[screen._current_step] == STEP_CURSOR_CLI
@@ -340,7 +365,7 @@ async def test_wizard_claude_cli_run_with_mocked_install(tmp_path: Path) -> None
 
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         from textual.widgets import Checkbox
 
         screen = app.screen
@@ -348,11 +373,11 @@ async def test_wizard_claude_cli_run_with_mocked_install(tmp_path: Path) -> None
         screen.query_one("#wizard-app-claude", Checkbox).value = True
 
         # client, install, doctor, semantic, distill, cursor-cli (skip) → claude-cli
-        for step in range(5):
-            if step == 4:
-                await pilot.click("#radio-distill-cursor")
-            await pilot.click("#btn-wizard-run")
-            await pilot.pause(1.5)
+        await _open_optional_setup(pilot)
+        await _run_option(pilot)  # Hardware doctor
+        await _run_option(pilot)  # Default semantic choice
+        await pilot.click("#radio-distill-cursor")
+        await _run_option(pilot)
         await pilot.click("#btn-wizard-skip")
         await pilot.pause(0.2)
 
@@ -385,7 +410,7 @@ async def test_wizard_claude_cli_run_with_mocked_install(tmp_path: Path) -> None
 async def test_wizard_skip_advances_without_running(tmp_path: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tmp_path)
     async with app.run_test(size=(140, 70)) as pilot:
-        await pilot.pause(0.3)
+        await _confirm_project(pilot)
         assert STEPS[app.screen._current_step] == STEP_CLIENT
 
         await pilot.click("#btn-wizard-skip")
@@ -457,3 +482,193 @@ async def test_wizard_viz_llm_run_uses_prefetch_mock(tmp_path: Path) -> None:
         cfg = json.loads((tmp_path / ".brain" / "config.json").read_text())
         assert cfg["viz"]["webllm_model"] == "Llama-3.2-1B-Instruct-q4f16_1-MLC"
         assert screen._current_step == STEPS.index("step-done")
+
+
+async def test_visiting_dashboard_does_not_initialize_fresh_project(tmp_path: Path) -> None:
+    for launch in range(2):
+        app = BrainkmConfigureApp(project_dir=tmp_path)
+        async with app.run_test(size=(100, 36)) as pilot:
+            await pilot.pause(0.3)
+            assert isinstance(app.screen, WizardScreen)
+            if launch == 0:
+                await pilot.press("d")
+                await pilot.pause(0.6)
+                assert not (tmp_path / ".brain").exists()
+
+
+async def test_wizard_requires_a_client_choice(tmp_path: Path) -> None:
+    from textual.widgets import Checkbox
+
+    app = BrainkmConfigureApp(project_dir=tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _confirm_project(pilot)
+        app.screen.query_one("#wizard-app-cursor", Checkbox).value = False
+        for action in ("run", "skip"):
+            await pilot.click(f"#btn-wizard-{action}")
+            assert app.screen.query_one("#step-client").display
+            status = app.screen.query_one("#wizard-client-status")
+            assert "Select at least one" in str(status.render())
+        assert not (tmp_path / ".brain").exists()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+async def test_skipped_wizard_offers_resume_instead_of_install_success(
+    tmp_path: Path,
+    shared: bool,
+) -> None:
+    from textual.widgets import Button, Checkbox
+
+    app = BrainkmConfigureApp(project_dir=tmp_path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _confirm_project(pilot)
+        if shared:
+            app.screen.query_one("#wizard-app-claude", Checkbox).value = True
+        await pilot.click("#btn-wizard-run")
+        await pilot.click("#btn-wizard-skip")
+        await pilot.pause()
+        assert app.screen.query_one("#step-done").display
+        assert "skipped" in str(app.screen.query_one("#wizard-done-description").render()).lower()
+        assert not app.screen.query_one("#btn-wizard-start-serve", Button).display
+        assert not list(tmp_path.iterdir())
+        await pilot.click("#btn-wizard-run")
+        assert app.screen.query_one("#step-install").display
+
+
+async def test_wizard_back_uses_same_filtered_sequence(tmp_path: Path) -> None:
+    app = BrainkmConfigureApp(project_dir=tmp_path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _confirm_project(pilot)
+        await _open_optional_setup(pilot)
+        for _ in range(2):
+            await pilot.click("#btn-wizard-skip")
+            await pilot.pause(0.23)
+        assert app.screen.query_one("#step-distill").display
+        await pilot.click("#btn-wizard-skip")
+        assert app.screen.query_one("#step-apikey").display
+        await pilot.click("#btn-wizard-back")
+        assert app.screen.query_one("#step-distill").display
+
+
+async def test_compact_wizard_keeps_client_choices_and_navigation_visible(tmp_path: Path) -> None:
+    app = BrainkmConfigureApp(project_dir=tmp_path)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await _confirm_project(pilot)
+        screen = app.screen
+        for selector in (
+            "#wizard-progress",
+            "#step-client .step-title",
+            "#wizard-app-codex",
+            "#btn-wizard-run",
+        ):
+            assert screen.can_view_entire(screen.query_one(selector)), selector
+        assert not screen.log_panel.display
+
+
+async def test_failed_wizard_install_can_resume_from_completion(tmp_path: Path) -> None:
+    app = BrainkmConfigureApp(project_dir=tmp_path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _confirm_project(pilot)
+        await pilot.click("#btn-wizard-run")
+        await pilot.pause(0.23)
+        with patch("brainkm.services.install.run_install", side_effect=OSError("disk full")):
+            await pilot.click("#btn-wizard-run")
+            await pilot.pause(0.4)
+        assert "disk full" in str(app.screen.query_one("#wizard-install-status").render())
+        await pilot.click("#btn-wizard-skip")
+        await pilot.pause()
+        description = app.screen.query_one("#wizard-done-description")
+        assert "Installation failed." in str(description.render())
+        await pilot.click("#btn-wizard-run")
+        assert app.screen.query_one("#step-install").display
+
+
+async def test_verified_shared_setup_renders_literal_start_instructions(tmp_path: Path) -> None:
+    from textual.widgets import Button, Checkbox
+
+    app = BrainkmConfigureApp(project_dir=tmp_path)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _confirm_project(pilot)
+        app.screen.query_one("#wizard-app-claude", Checkbox).value = True
+        await pilot.click("#btn-wizard-run")
+        await pilot.pause(0.23)
+        await pilot.click("#btn-wizard-run")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.screen.query_one("#step-done").display
+        status = str(app.screen.query_one("#wizard-done-description").render())
+        assert "wiring verified" in status
+        instructions = str(app.screen.query_one("#wizard-done-next-steps").render())
+        assert "[Start Brain]" in instructions
+        assert "One running server serves every chat" in instructions
+        assert not app.screen.query_one("#btn-wizard-start-serve", Button).disabled
+
+
+@pytest.mark.parametrize("consent", [False, True])
+async def test_wizard_groq_selection_uses_explicit_consent(
+    tui_project: Path,
+    consent: bool,
+) -> None:
+    from textual.widgets import Checkbox
+
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 48)) as pilot:
+        await pilot.press("w")
+        await _confirm_project(pilot)
+        await _open_optional_setup(pilot)
+        for _ in range(2):
+            await pilot.click("#btn-wizard-skip")
+            await pilot.pause(0.23)
+        await pilot.click("#radio-distill-groq")
+        checkbox = app.screen.query_one("#wizard-groq-consent", Checkbox)
+        assert checkbox.display and not checkbox.value
+        if consent:
+            await pilot.click("#wizard-groq-consent")
+        await pilot.click("#btn-wizard-run")
+        await pilot.pause(0.6)
+        saved = json.loads((tui_project / ".brain" / "config.json").read_text())
+        assert saved["capture"]["distill_mode"] == "groq"
+        assert saved["capture"]["cloud_distill_acknowledged"] is consent
+
+
+@pytest.mark.parametrize("size,shared", [((80, 24), True), ((120, 40), False)])
+async def test_four_stage_onboarding(tmp_path: Path, size, shared: bool) -> None:
+    from textual.widgets import Button
+
+    app = BrainkmConfigureApp(project_dir=tmp_path)
+    with patch.object(WizardScreen, "_annotate_distill_radios") as probe:
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            screen = app.screen
+            assert screen.query_one("#step-project").display
+            assert screen.can_view_entire(screen.query_one("#wizard-project-path"))
+            assert not list(tmp_path.iterdir())
+            await _confirm_project(pilot)
+            if shared:
+                await pilot.click("#wizard-app-claude")
+            for name in ("cursor", "claude", "antigravity", "codex"):
+                box = screen.query_one(f"#wizard-app-{name}")
+                assert screen.can_view_entire(box)
+                assert box.content_size.height >= 1
+            await _run_option(pilot)
+            assert screen.query_one("#step-install").display
+            assert not list(tmp_path.iterdir())
+            for name in ("run", "skip", "back", "log"):
+                button = screen.query_one(f"#btn-wizard-{name}", Button)
+                assert screen.can_view_entire(button)
+                assert button.content_size.width >= button.label.cell_length
+            await pilot.click("#btn-wizard-log")
+            await pilot.pause()
+            assert screen.can_view_partial(screen.log_panel.rich_log)
+            await pilot.press("escape")
+            assert app.screen is screen and screen.query_one("#step-install").display
+            await _run_option(pilot)
+            assert screen.query_one("#step-done").display
+            assert screen._install_outcome == "verified"
+            assert screen.query_one("#btn-wizard-start-serve").display == shared
+            assert screen.can_view_entire(screen.query_one("#btn-wizard-options"))
+            probe.assert_not_called()
+            await pilot.click("#btn-wizard-options")
+            assert screen.query_one("#step-doctor").display
+            await pilot.pause(0.25)
+            await pilot.click("#btn-wizard-options")
+            assert screen.query_one("#step-done").display

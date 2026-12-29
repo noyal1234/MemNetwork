@@ -420,3 +420,26 @@ def test_compile_pre_tool_pack_uses_file_path_and_slot_cap(brain_db) -> None:
         )
     finally:
         conn.close()
+
+
+def test_pack_filters_generic_term_collisions_but_keeps_related_policies(brain_db) -> None:
+    conn = connect(brain_db)
+    try:
+        for key, title, content in [
+            ("access", "JWT access token lifetime", "The JWT access token expires in 15 minutes."),
+            ("refresh", "JWT refresh rotation", "Rotate refresh credentials after every login."),
+            ("budget", "Context size ceiling", "Use a token budget for the current default."),
+            ("theme", "Editor preferences", "The default theme for the current editor is light."),
+        ]:
+            insert_node(conn, node_id=key, title=title, content=content)
+        conn.commit()
+        pack = compile_context_pack(
+            conn, "current default for JWT access token lifetime and refresh rotation",
+            config=BrainConfig(), project_dir=brain_db.parent.parent, include_structured=True,
+        )
+        assert set(pack.truncation.included_ids) == {"access", "refresh"}
+        assert {node.node_id for node in pack.neurons} == {"access", "refresh"}
+        assert "Editor preferences" not in pack.pack_text
+        assert "Context size ceiling" not in pack.pack_text
+    finally:
+        conn.close()

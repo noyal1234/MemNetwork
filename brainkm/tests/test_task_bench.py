@@ -68,3 +68,17 @@ def test_run_bench_suite_task(repo_root: Path) -> None:
     assert result.suite == "task"
     assert result.total >= 20
     assert result.pass_rate >= 0.65, "\n".join(f"{c.name}: {c.detail}" for c in result.cases)
+
+
+def test_fresh_brain_does_not_answer_its_own_questions(tmp_path: Path) -> None:
+    from brainkm.db.connection import connect
+
+    db_path = tmp_path / ".brain" / "brain.db"
+    result = run_task_suite(db_path)
+    assert result.passed == 0
+    assert all("savings=yes" not in case.detail for case in result.cases)
+    conn = connect(db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] == 0
+    finally:
+        conn.close()

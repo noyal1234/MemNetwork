@@ -10,7 +10,13 @@ description: >-
 
 brainkm is this project's brain (`.brain/brain.db`). It complements Cursor — it does not replace `@codebase`.
 
-## Use first
+## When to use memory
+
+Use source search for definitions, current defaults, targeted reads, routine tests and
+mechanical edits. Skip memory when the source or recent verified context answers the
+question. For missing history, project conventions, cross-file impact or unfamiliar
+multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
+unless the question or evidence changes.
 
 | Question | Tool |
 |----------|------|
@@ -21,7 +27,7 @@ brainkm is this project's brain (`.brain/brain.db`). It complements Cursor — i
 | What did we learn about `auth.ts`? | `recall` / `context_pack` with that path in the query |
 | Pin, correct, or archive durable truth | `remember` (`action=pin\|correct\|archive`; hooks are primary capture) |
 | Prior recall/pack node was clearly the answer or wrong | `feedback` (`signal=used\|wrong` on those `node_id`s; skip routine packs) |
-| **Something is broken** — error text, traceback, "not firing", "went silent" | `recall` with the raw error/symptom **first**, before hand-debugging |
+| Recurring failure or unexplained regression | `recall` with a sanitized symptom if prior fixes may help |
 | "This worked before — what broke it?" | `trace_changes` (regression bisect) |
 | You just solved a non-obvious failure | `remember` (`subtype=error`) — else it stays a raw chunk and won't rank |
 

@@ -15,7 +15,7 @@ Isolation (fair without-arm):
   - ``--ignore-rules`` / ``--ephemeral``; stdin closed
   - neutralize tracked ``AGENTS.md`` (would otherwise leak brainkm routing)
   - with-arm only: ``[mcp_servers.brainkm]`` in that temp home config
-  - with-arm prompt gets ``WITH_ARM_MCP_PREFIX``
+  - with-arm uses WITH_ARM_MCP_PREFIX unless --adaptive-routing is selected
 
 Default model: ``gpt-5.6-luna`` + ``model_reasoning_effort=low`` (cheaper than
 terra) to cut token / plan spend on Core research runs.
@@ -414,7 +414,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Required for live runs (uses --dangerously-bypass-approvals-and-sandbox).",
     )
     p.add_argument("--timeout", type=float, default=600.0, help="Per-run timeout (seconds)")
-    p.add_argument("--require-mcp", action="store_true")
+    routing = p.add_mutually_exclusive_group()
+    routing.add_argument("--require-mcp", action="store_true")
+    routing.add_argument(
+        "--adaptive-routing", action="store_true",
+        help="Use packaged Codex routing rules and allow the agent to skip memory.",
+    )
     p.add_argument("--no-graph-sync", action="store_true")
     p.add_argument(
         "--work-root",
@@ -455,16 +460,23 @@ def main(argv: list[str] | None = None) -> int:
     sha = git_short_sha(repo)
     started = utc_now_iso()
     run_id = build_run_id(host="codex", tier=args.tier, short_sha=sha)
+    mode = "adaptive" if args.adaptive_routing else "forced"
+    prefix = WITH_ARM_MCP_PREFIX
+    if args.adaptive_routing:
+        run_id += "-adaptive"
+        rules = _REPO / "brainkm/brainkm/hooks/codex/rules/brainkm.md"
+        prefix = rules.read_text(encoding="utf-8") + "\n\nTASK\n"
     today = datetime.now(UTC).strftime("%Y-%m-%d")
+    suffix = "-adaptive" if args.adaptive_routing else ""
     out = args.out or (
-        _REPO / "docs" / "benchmarks" / f"{today}-endtask-codex-{args.tier}.md"
+        _REPO / "docs" / "benchmarks" / f"{today}-endtask-codex-{args.tier}{suffix}.md"
     )
 
     n_runs = len(tasks) * len(arms) * args.repeats
     print(
         f"Plan: codex={codex_bin} model={args.model} effort={args.reasoning_effort} "
         f"tier={args.tier} tasks={len(tasks)} arms={arms} repeats={args.repeats} "
-        f"-> {n_runs} runs dry_run={args.dry_run}"
+        f"-> {n_runs} runs dry_run={args.dry_run} routing={mode}"
     )
     if args.dry_run:
         for t in tasks:
@@ -493,8 +505,8 @@ def main(argv: list[str] | None = None) -> int:
         f"protocol={PROTOCOL_VERSION}",
         f"tier={args.tier}",
         "host=codex; tokens_supported=true (codex exec --json turn.completed.usage)",
-        "isolation: temp CODEX_HOME (auth only) + --ignore-rules --ephemeral; AGENTS.md neutralized",
-        "with-arm: temp CODEX_HOME [mcp_servers.brainkm] + WITH_ARM_MCP_PREFIX",
+        "isolation: temp CODEX_HOME + --ignore-rules --ephemeral; AGENTS.md neutralized",
+        f"routing={mode}",
         "auth: ChatGPT login / CODEX_API_KEY (API key not required when logged in)",
         f"model={args.model}",
         f"model_reasoning_effort={args.reasoning_effort}",
@@ -531,7 +543,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  codex_home: {codex_home}")
 
                     base_prompt = str(task["prompt"])
-                    prompt = WITH_ARM_MCP_PREFIX + base_prompt if with_brainkm else base_prompt
+                    prompt = prefix + base_prompt if with_brainkm else base_prompt
                     since_iso = utc_now_iso()
 
                     run = run_codex_exec(
@@ -604,8 +616,8 @@ def main(argv: list[str] | None = None) -> int:
                     mcp_tools=mcp_tools,
                     tokens_source=rec.tokens_source,  # type: ignore[arg-type]
                 )
-                if args.require_mcp:
-                    if with_brainkm and mcp_calls < 1:
+                if args.require_mcp or args.adaptive_routing:
+                    if args.require_mcp and with_brainkm and mcp_calls < 1:
                         rec.passed = False
                         rec.grade_detail = f"{rec.grade_detail}; mcp_unused(MCP_db=0)"
                     elif not with_brainkm and mcp_calls > 0:

@@ -5,21 +5,34 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from textual import work
+from textual import events, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Static
 from textual.worker import Worker, WorkerState
 
-from brainkm.tui.theme import bracket_label, escape_markup
+from brainkm.tui.theme import escape_markup
 from brainkm.tui.widgets.rich_log_panel import RichLogPanel
+
+GROUPS = {
+    "Inspection": "graph-status",
+    "Maintenance": "graph-sync",
+    "Benchmarks": "bench-token",
+    "Removal": "uninstall",
+}
 
 
 class ActionsScreen(Screen):
     """Phase 3 — run service operations with live streamed output."""
 
     BINDINGS = [
+        *[
+            Binding(f"f{i}", f"jump('{target}')", name, show=False)
+            for i, (name, target) in enumerate(GROUPS.items(), 1)
+        ],
+        ("l", "log", "Output"),
         ("d", "switch_dashboard", "Dashboard"),
         ("c", "switch_config", "Config"),
         ("w", "switch_wizard", "Wizard"),
@@ -30,55 +43,77 @@ class ActionsScreen(Screen):
         super().__init__()
         self._project_dir = project_dir
         self._viz_handle: Any = None
+        self._active_commands: dict[Worker, str] = {}
+        self._last_command = "graph-status"
 
     def compose(self) -> ComposeResult:
         yield Header()
         with Vertical(id="actions-container"):
-            yield Static(
-                escape_markup("[ ACTIONS ]"),
-                classes="panel-title",
-            )
-
-            # --- Action buttons (horizontal rows — avoids grid gutter artifacts) ---
-            with Horizontal(classes="action-buttons-row"):
-                # No permanent -primary: purple fill is reserved for focus only
-                # (otherwise Graph Sync stays purple while another button is focused).
-                yield Button(bracket_label("Graph Sync"), id="btn-graph-sync")
-                yield Button(bracket_label("Graph Status"), id="btn-graph-status")
-                yield Button(bracket_label("Ollama Doctor"), id="btn-ollama-doctor")
-                yield Button(bracket_label("Groq Doctor"), id="btn-groq-doctor")
-                yield Button(bracket_label("Cursor Doctor"), id="btn-cursor-doctor")
-
-            with Horizontal(classes="action-buttons-row"):
-                yield Button(bracket_label("Export"), id="btn-export")
-                yield Button(bracket_label("Repair"), id="btn-repair")
-                yield Button(bracket_label("Open Viz"), id="btn-viz-open")
-                yield Button(bracket_label("Viz Demo"), id="btn-viz-demo")
-
-            with Horizontal(classes="action-buttons-row"):
-                yield Button(bracket_label("Bench: token"), id="btn-bench-token")
-                yield Button(bracket_label("Bench: abstention"), id="btn-bench-abstention")
-                yield Button(bracket_label("Bench: dmr"), id="btn-bench-dmr")
-                yield Button(bracket_label("Bench: longmem"), id="btn-bench-longmem")
-
-            with Horizontal(classes="action-buttons-row"):
-                yield Button(bracket_label("Bench: budget"), id="btn-bench-budget")
-                yield Button(bracket_label("Bench: compaction"), id="btn-bench-compaction")
-
-            with Horizontal(classes="action-buttons-row"):
-                yield Button(
-                    bracket_label("Uninstall"),
-                    id="btn-uninstall",
-                    classes="-error",
-                )
-
-            # --- Log output (primary focus — fills remaining screen height) ---
-            yield RichLogPanel(title="[ ACTION LOG ]", id="action-log")
+            with Horizontal(id="action-groups"):
+                for number, (name, target) in enumerate(GROUPS.items(), 1):
+                    yield Button(f"F{number} {name}", id=f"jump-{target}")
+            with Horizontal(id="action-workspace"):
+                with VerticalScroll(id="action-picker"):
+                    with Vertical(id="action-buttons"):
+                        yield Static("INSPECTION", classes="action-heading")
+                        yield Button("Graph Status", id="btn-graph-status")
+                        yield Button("Ollama Doctor", id="btn-ollama-doctor")
+                        yield Button("Groq Doctor", id="btn-groq-doctor")
+                        yield Button("Cursor Doctor", id="btn-cursor-doctor")
+                        yield Button("Open Viz", id="btn-viz-open")
+                        yield Button("Viz Demo", id="btn-viz-demo")
+                        yield Static("MAINTENANCE", classes="action-heading")
+                        yield Button("Graph Sync", id="btn-graph-sync")
+                        yield Button("Export", id="btn-export")
+                        yield Button("Repair", id="btn-repair")
+                        yield Static("BENCHMARKS", classes="action-heading")
+                        for suite in (
+                            "token",
+                            "abstention",
+                            "dmr",
+                            "longmem",
+                            "budget",
+                            "compaction",
+                        ):
+                            yield Button(f"Bench: {suite}", id=f"btn-bench-{suite}")
+                        yield Static("REMOVAL", classes="action-heading")
+                        yield Button("Uninstall", id="btn-uninstall", classes="-error")
+                yield RichLogPanel(title="OUTPUT  /  Ready", id="action-log")
         yield Footer()
 
+    def on_resize(self, event: events.Resize) -> None:
+        self.set_class(event.size.width < 100 or event.size.height < 32, "compact-actions")
+        if self.focused:
+            self.call_after_refresh(self.focused.scroll_visible, animate=False)
+
     def on_mount(self) -> None:
-        """Seed the log with a muted empty-state hint."""
-        self.log_panel.log_info("Select an action above to run it; output appears here.")
+        self.log_panel.rich_log.min_width = 1
+        self.log_panel.log_info("Choose a command and press Enter to run it.")
+        self.action_jump("graph-status")
+
+    def action_jump(self, target: str) -> None:
+        button = self.query_one(f"#btn-{target}", Button)
+        button.focus(scroll_visible=False)
+        self.query_one("#action-picker", VerticalScroll).scroll_to_widget(
+            button, center=True, animate=False
+        )
+
+    def action_log(self) -> None:
+        if self.log_panel.rich_log.has_focus:
+            self.action_jump(self._last_command)
+        else:
+            if isinstance(self.focused, Button) and (self.focused.id or "").startswith("btn-"):
+                self._last_command = self.focused.id.removeprefix("btn-")
+            self.log_panel.rich_log.focus()
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key not in ("up", "down") or not isinstance(self.focused, Button):
+            return
+        buttons = list(self.query("#action-buttons Button"))
+        if self.focused in buttons:
+            event.stop()
+            index = buttons.index(self.focused) + (1 if event.key == "down" else -1)
+            buttons[index % len(buttons)].focus()
 
     @property
     def log_panel(self) -> RichLogPanel:
@@ -90,6 +125,10 @@ class ActionsScreen(Screen):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         btn_id = event.button.id or ""
+        if btn_id.startswith("jump-"):
+            self.action_jump(btn_id.removeprefix("jump-"))
+            return
+        self._last_command = btn_id.removeprefix("btn-")
         handlers = {
             "btn-graph-sync": self._run_graph_sync,
             "btn-graph-status": self._run_graph_status,
@@ -117,6 +156,19 @@ class ActionsScreen(Screen):
         """Clear prior output and write a fresh start line."""
         self.log_panel.clear()
         self.log_panel.log_info(message)
+        self.log_panel.rich_log.focus()
+
+    def _track(self, worker: Worker, title: str) -> None:
+        self._active_commands[worker] = title
+        self._update_status()
+
+    def _update_status(self, outcome: str = "Ready") -> None:
+        if self._active_commands:
+            count = len(self._active_commands)
+            extra = f" (+{count - 1})" if count > 1 else ""
+            outcome = f"Running  ·  {next(reversed(self._active_commands.values()))}{extra}"
+        title = self.log_panel.query_one(".log-title", Static)
+        title.update(f"OUTPUT  /  {outcome}")
 
     # ------------------------------------------------------------------
     # Service workers
@@ -124,7 +176,7 @@ class ActionsScreen(Screen):
 
     def _run_graph_sync(self) -> None:
         self._begin_action("Starting graph sync…")
-        self._do_graph_sync()
+        self._track(self._do_graph_sync(), "Graph Sync")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_graph_sync(self) -> dict[str, Any]:
@@ -150,7 +202,7 @@ class ActionsScreen(Screen):
 
     def _run_graph_status(self) -> None:
         self._begin_action("Fetching graph status…")
-        self._do_graph_status()
+        self._track(self._do_graph_status(), "Graph Status")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_graph_status(self) -> dict[str, Any]:
@@ -166,7 +218,7 @@ class ActionsScreen(Screen):
 
     def _run_ollama_doctor(self) -> None:
         self._begin_action("Running Ollama doctor…")
-        self._do_ollama_doctor()
+        self._track(self._do_ollama_doctor(), "Ollama Doctor")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_ollama_doctor(self) -> dict[str, Any]:
@@ -183,7 +235,7 @@ class ActionsScreen(Screen):
 
     def _run_groq_doctor(self) -> None:
         self._begin_action("Running Groq doctor…")
-        self._do_groq_doctor()
+        self._track(self._do_groq_doctor(), "Groq Doctor")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_groq_doctor(self) -> dict[str, Any]:
@@ -200,7 +252,7 @@ class ActionsScreen(Screen):
 
     def _run_cursor_doctor(self) -> None:
         self._begin_action("Running Cursor doctor…")
-        self._do_cursor_doctor()
+        self._track(self._do_cursor_doctor(), "Cursor Doctor")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_cursor_doctor(self) -> dict[str, Any]:
@@ -220,7 +272,7 @@ class ActionsScreen(Screen):
 
     def _run_export(self) -> None:
         self._begin_action("Exporting neurons…")
-        self._do_export()
+        self._track(self._do_export(), "Export")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_export(self) -> dict[str, Any]:
@@ -238,7 +290,7 @@ class ActionsScreen(Screen):
 
     def _run_repair(self) -> None:
         self._begin_action("Running brain repair…")
-        self._do_repair()
+        self._track(self._do_repair(), "Repair")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_repair(self) -> dict[str, Any]:
@@ -256,7 +308,7 @@ class ActionsScreen(Screen):
 
     def _run_bench(self, suite: str) -> None:
         self._begin_action(f"Running bench suite: {suite}…")
-        self._do_bench(suite)
+        self._track(self._do_bench(suite), f"Bench: {suite}")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_bench(self, suite: str) -> dict[str, Any]:
@@ -278,11 +330,11 @@ class ActionsScreen(Screen):
 
     def _run_viz_open(self) -> None:
         self._begin_action("Opening 3D neuron graph visualization…")
-        self._do_viz(demo=False)
+        self._track(self._do_viz(demo=False), "Open Viz")
 
     def _run_viz_demo(self) -> None:
         self._begin_action("Opening viz demo (synthetic neurons)…")
-        self._do_viz(demo=True)
+        self._track(self._do_viz(demo=True), "Viz Demo")
 
     @work(thread=True, group="action", exit_on_error=False)
     def _do_viz(self, demo: bool = False) -> dict[str, Any]:
@@ -356,7 +408,7 @@ class ActionsScreen(Screen):
                 f"Uninstalling brainkm for {', '.join(choice.clients)}"
                 f"{' + purging .brain/' if choice.purge else ''}…"
             )
-            self._do_uninstall(choice.clients, choice.purge)
+            self._track(self._do_uninstall(choice.clients, choice.purge), "Uninstall")
 
         self.app.push_screen(
             UninstallModal(project_dir=self._project_dir, wired=wired),
@@ -410,12 +462,37 @@ class ActionsScreen(Screen):
         if event.worker.group != "action":
             return
 
+        if event.state not in (WorkerState.SUCCESS, WorkerState.ERROR, WorkerState.CANCELLED):
+            return
+        name = self._active_commands.pop(event.worker, "Action")
+        outcome = "Cancelled" if event.state == WorkerState.CANCELLED else "Failed"
         if event.state == WorkerState.SUCCESS:
-            self._handle_action_result(event.worker.result)
+            result = event.worker.result
+            self._handle_action_result(result)
+            if isinstance(result, dict):
+                outcome = self._outcome(result)
         elif event.state == WorkerState.ERROR:
             err = event.worker.error
             self.log_panel.log_error(f"Action failed: {err}")
             self.notify(escape_markup(str(err)), severity="error", timeout=8)
+
+        self._update_status(f"{outcome}  ·  {name}")
+
+    @staticmethod
+    def _outcome(result: dict[str, Any]) -> str:
+        if result.get("error") or result.get("integrity_ok") is False:
+            return "Failed"
+        if result.get("action") == "graph_sync":
+            status = result.get("status")
+            if status in ("skipped", "skipped_locked", "skipped_empty"):
+                return "Skipped"
+            if status in ("extract_failed", "missing_graph", "error"):
+                return "Failed"
+        if result.get("action") == "bench" and result.get("passed") != result.get("total"):
+            return "Failed"
+        if result.get("action") == "uninstall" and not result.get("changed"):
+            return "No changes"
+        return "Complete"
 
     def _handle_action_result(self, result: dict[str, Any]) -> None:
         if not isinstance(result, dict):

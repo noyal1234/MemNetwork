@@ -1,6 +1,6 @@
 {
   "id": "endtask_memory_v1",
-  "version": 1,
+  "version": 2,
   "description": "Headroom-positive end-task A/B. Every answer lives ONLY in seeded neurons and is provably absent from the working tree, so the no-memory arm cannot recover it by grep. Companion to endtask_v1, which is repo-answerable and therefore cannot discriminate (see docs/benchmarks/2026-08-02-endtask-codex-core.md).",
   "design_note": "endtask_v1 asks about brainkm's own config inside the brainkm repo, so `rg` answers it in one call and the with-memory arm only adds cost. A project brain can only be measured on facts the code does not contain: rejected alternatives, superseded values, pivot rationale, incident causes, and team conventions. Every task here carries a headroom_check \u2014 a ripgrep pattern that MUST return no matches against the working tree. If a headroom_check ever starts matching, that task has leaked into the repo and is no longer a valid memory test.",
   "core_task_ids": [
@@ -40,7 +40,7 @@
       "id": "etm_dec_budget_superseded",
       "title": "Pack budget was 4200 before the noise regression",
       "subtype": "decision",
-      "content": "budget.total_tokens shipped at 4200 through v0.4. Pack noise measured 0.87 at that cap and agents began ignoring injected packs entirely. Cut to the current value after noise fell to 0.74. The 4200 era is why the budget is a hard cap rather than advisory."
+      "content": "budget.total_tokens shipped at 4200 through v0.4. Pack noise measured 0.8642 at that cap and agents began ignoring injected packs entirely. Cut to the current value after noise fell to 0.74. The 4200 era is why the budget is a hard cap rather than advisory."
     },
     {
       "id": "etm_err_shadow_write",
@@ -50,9 +50,9 @@
     },
     {
       "id": "etm_dec_semantic_deferred",
-      "title": "Full-500 semantic deferred behind a 0.87 gate",
+      "title": "Full-500 semantic deferred behind a 0.8754 gate",
       "subtype": "decision",
-      "content": "Full-500 --semantic runs are deferred until the stratified hybrid clears R@5 0.87, which is the FTS blob baseline plus margin. Hybrid peaked at 0.73 stratified, so the gate is not met. The gate exists because a hybrid that loses to plain FTS would still cost an embedding pass per session."
+      "content": "Full-500 --semantic runs are deferred until the stratified hybrid clears R@5 0.8754, which is the FTS blob baseline plus margin. Hybrid peaked at 0.7316 stratified, so the gate is not met. The gate exists because a hybrid that loses to plain FTS would still cost an embedding pass per session."
     },
     {
       "id": "etm_rule_quorum_floor",
@@ -124,12 +124,12 @@
         "type": "regex",
         "patterns": [
           "4200",
-          "0\\.87",
+          "0\\.8642",
           "(?i)noise"
         ]
       },
-      "headroom_check": "4200|0\\.87",
-      "reference": "4200 through v0.4; pack noise 0.87 forced the cut."
+      "headroom_check": "4200|0\\.8642",
+      "reference": "4200 through v0.4; pack noise 0.8642 forced the cut."
     },
     {
       "id": "m_incident_shadow_write",
@@ -157,12 +157,12 @@
       "grade": {
         "type": "regex",
         "patterns": [
-          "0\\.87",
-          "0\\.73"
+          "0\\.8754",
+          "0\\.7316"
         ]
       },
-      "headroom_check": "0\\.87|0\\.73",
-      "reference": "Gate is R@5 0.87; stratified hybrid peaked at 0.73."
+      "headroom_check": "0\\.8754|0\\.7316",
+      "reference": "Gate is R@5 0.8754; stratified hybrid peaked at 0.7316."
     },
     {
       "id": "m_reindex_epoch",

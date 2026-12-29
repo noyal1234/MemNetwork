@@ -12,6 +12,12 @@ This project uses **brainkm** — a local SQLite project brain at `.brain/brain.
 
 ## Before reading many files
 
+Use source search for definitions, current defaults, targeted reads, routine tests and
+mechanical edits. Skip memory when the source or recent verified context answers the
+question. For missing history, project conventions, cross-file impact or unfamiliar
+multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
+unless the question or evidence changes.
+
 - **MUST call** MCP **`traverse`** for call/import/flow and blast-radius questions ("what calls X?", "what breaks if I change Y?") — pass a symbol or path before editing multi-file code.
 - **MUST call** MCP **`trace_changes`** for "what changed in this file recently and why?" — live git log joined to commit↔session↔decision links.
 - **MUST call** MCP **`context_pack`** for multi-file task context (include a symbol or file path in the query or `seed_refs`), then verify in source before editing.
@@ -43,23 +49,12 @@ tools answer different questions, and the trigger is the **symptom**, not a deci
 
 | Symptom-side question | Use first | Why |
 |-----------------------|-----------|-----|
-| Any error text, traceback, or exception | **`recall`** with the raw error string | Past occurrences and their fixes are neurons — query the error *before* hand-debugging |
+| Recurring error or unexplained regression | **`recall`** with a sanitized symptom | Look for a prior fix |
 | "X is silent / not firing / stopped working" | **`recall`** (symptom phrasing routes to DEBUG intent) | DEBUG boosts `error` neurons; "why" phrasing alone boosts decisions and buries them |
 | "This worked before — what broke it?" | **`trace_changes`** (path) | Regression bisect against the live commit timeline |
 | "What could reach this failing symbol?" | **`traverse`** (`direction=in`) | Callers/producers of the bad state, not just blast radius |
 | Debugging that spans 3+ files | **`context_pack`** | The 3-file rule applies to diagnosis, not only to editing |
 | You just solved a non-obvious failure | **`remember`** (`subtype=error`) | Otherwise the fix survives only as a raw transcript chunk and will not rank for the next person |
-
-**Order matters.** A reproducible stack trace feels more authoritative than memory, so the
-instinct is to start hand-debugging immediately. Call `recall` first — it is one call, and an
-error string is the highest-signal query this brain can receive. Recurring environment
-breakage (venv, hooks, MCP wiring) is exactly the class that is already in memory and gets
-rediscovered the hard way.
-
-## 🚨 MANDATORY BRAINKM ROUTING FOR ANTIGRAVITY
-1. **BEFORE proposing architectural changes or refactors**, you MUST call `recall` to fetch past architectural decisions.
-2. **BEFORE editing functions across multiple files**, you MUST call `traverse` with the symbol/path to analyze blast radius and dependencies.
-3. **BEFORE modifying existing files**, check `trace_changes` for recent commits and decision context.
 
 ## MANDATORY BRAINKM TOOL ROUTING (Antigravity)
 

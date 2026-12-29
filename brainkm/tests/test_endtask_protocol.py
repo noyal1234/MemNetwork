@@ -159,3 +159,25 @@ def test_tokens_per_round_normalizes_cumulative_billing() -> None:
     with_rec.model_rounds = 5
     assert resolve_model_rounds(with_rec) == 5
     assert resolve_tokens_per_round(with_rec) == 8_000
+
+
+def test_adaptive_run_with_missing_usage_withholds_token_delta() -> None:
+    from dataclasses import replace
+
+    rec = EndTaskRunRecord(
+        task_id="lookup", task_class="knowledge", arm="with_brainkm", repeat=1,
+        passed=True, grade_detail="ok", grade_method="regex", context_tokens=50,
+        input_tokens=50, output_tokens=1, tokens_proxy=None, wall_ms=1,
+        tool_calls=0, status="finished", mcp_ok=False, tokens_source="host_usage",
+    )
+    records = [
+        rec, replace(rec, arm="without", input_tokens=100, mcp_ok=True),
+        replace(rec, arm="without", repeat=2, tokens_source="unavailable", status="error"),
+    ]
+    md = render_protocol_markdown(
+        EndTaskReport(records=records),
+        manifest=RunManifest(tokens_supported=True, notes=["routing=adaptive"]),
+    )
+    assert "Skips are allowed" in md
+    assert "1/2 measured" in md
+    assert "vs without" not in md

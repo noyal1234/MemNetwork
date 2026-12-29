@@ -2,39 +2,19 @@
 
 This project uses **brainkm** — a local SQLite project brain at `.brain/brain.db`.
 
-## MUST (Claude Code)
+## Deferred tools
 
-1. Blast-radius / call/import flow: you **MUST** call `traverse` — never text search alone.
-2. Decisions / "why X": you **MUST** call `recall`. The SessionStart pack is a hint only —
-   it never substitutes for the live call, even if it looks like it already answers the question.
-3. Before opening 3+ files for one task: you **MUST** call `context_pack`, then verify in source.
-4. "What changed in this file and why": you **MUST** call `trace_changes`.
-5. SessionStart injects a **FROZEN** snapshot that does **NOT** update. You **MUST** still call
-   live `recall` / `traverse` / `context_pack` / `trace_changes` when the question matches —
-   the snapshot is **NOT** a substitute. Tools are deferred: call `ToolSearch` **once** at the
-   start of the session (not per-tool) to load all seven brainkm schemas, then call them directly
-   for the rest of the session.
-6. Pass **`session_id`** (from SessionStart / UserPromptSubmit) on every brainkm call.
-7. **Symptom before forensics.** On any error, traceback, or "X isn't working / isn't firing /
-   went silent", you **MUST** call `recall` with the raw error or symptom text *before* manual
-   debugging. Recurring environment breakage (venv, hooks, MCP wiring) is usually already in
-   memory; rediscovering it by hand is the most expensive way to be right. A reproducible stack
-   trace is **not** a reason to skip this — it is the highest-signal query you can send.
-8. **Pin what you solved.** After diagnosing a non-obvious failure, call `remember`
-   (`subtype=error`) with the symptom, the cause, and the fix. Hooks capture transcripts, but a
-   raw chunk ranks far below a real neuron — an undocumented fix will be rediscovered.
-
-**Bypass is narrow, not a default.** The only case where skipping brainkm is correct: a pure
-mechanical edit (typo fix, rename, formatting) with zero judgment calls — nothing that requires
-knowing *why* code is the way it is, *what* it affects, or *how it changed*. If the task touches
-more than one file, changes behavior, or you're about to explain a design choice, that is not
-this case — call the tool. When in doubt, call it; an unnecessary call costs a few hundred
-tokens, a skipped one costs the whole point of having a project brain.
-
-**Counter-rule:** Grep/search is for **locate** only. Finding a file does **NOT** replace
-`recall` / `traverse` / `context_pack` for decisions, blast-radius, or multi-file context.
+Use `ToolSearch` once when a brainkm tool is first needed. Pass `session_id` from the
+hook on each call. The session snapshot is frozen. Refresh stale or incomplete evidence
+when a decision depends on it.
 
 ## Before reading many files
+
+Use source search for definitions, current defaults, targeted reads, routine tests and
+mechanical edits. Skip memory when the source or recent verified context answers the
+question. For missing history, project conventions, cross-file impact or unfamiliar
+multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
+unless the question or evidence changes.
 
 - Prefer MCP **`traverse`** for call/import/flow and blast-radius questions ("what calls X?",
   "what breaks if I change Y?") — pass a symbol or path; then confirm with targeted reads.
@@ -82,18 +62,12 @@ tools answer different questions, and the trigger is the **symptom**, not a deci
 
 | Symptom-side question | Use first | Why |
 |-----------------------|-----------|-----|
-| Any error text, traceback, or exception | **`recall`** with the raw error string | Past occurrences and their fixes are neurons — query the error *before* hand-debugging |
+| Recurring error or unexplained regression | **`recall`** with a sanitized symptom | Look for a prior fix |
 | "X is silent / not firing / stopped working" | **`recall`** (symptom phrasing routes to DEBUG intent) | DEBUG boosts `error` neurons; "why" phrasing alone boosts decisions and buries them |
 | "This worked before — what broke it?" | **`trace_changes`** (path) | Regression bisect against the live commit timeline |
 | "What could reach this failing symbol?" | **`traverse`** (`direction=in`) | Callers/producers of the bad state, not just blast radius |
 | Debugging that spans 3+ files | **`context_pack`** | The 3-file rule applies to diagnosis, not only to editing |
 | You just solved a non-obvious failure | **`remember`** (`subtype=error`) | Otherwise the fix survives only as a raw transcript chunk and will not rank for the next person |
-
-**Order matters.** A reproducible stack trace feels more authoritative than memory, so the
-instinct is to start hand-debugging immediately. Call `recall` first — it is one call, and an
-error string is the highest-signal query this brain can receive. Recurring environment
-breakage (venv, hooks, MCP wiring) is exactly the class that is already in memory and gets
-rediscovered the hard way.
 
 ## What lives in the brain
 

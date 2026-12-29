@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from textual.widgets import Button, Input, Switch
 
 from brainkm.tui.app import BrainkmConfigureApp
+from brainkm.tui.screens.config_editor import TASKS
 from brainkm.tui.widgets.config_form import SECTION_FIELDS, ConfigForm
 
 
@@ -180,38 +182,64 @@ async def test_distill_status_line_renders(tui_project: Path) -> None:
         assert screen.query_one("#distill-status-line", Static) is line
 
 
-async def test_all_config_sections_sized_in_compact_terminal(tui_project: Path) -> None:
-    """Regression: at ~120x30, #config-forms must grow with content so Ollama
-    and later sections are scrollable — not clipped inside a 1fr Vertical.
-    """
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+async def test_config_section_picker_and_validation_jump(tui_project: Path, size) -> None:
     app = BrainkmConfigureApp(project_dir=tui_project)
-    async with app.run_test(size=(120, 30)) as pilot:
-        app.switch_screen("config")
-        # Config forms mount after an async load worker; wait until sized.
-        capture = None
-        for _ in range(40):
-            await pilot.pause(0.1)
-            try:
-                capture = app.screen.query_one("#form-capture", ConfigForm)
-            except Exception:
-                continue
-            if capture.size.height >= 5:
-                break
-        assert capture is not None and capture.size.height >= 5
-
+    async with app.run_test(size=size) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
         screen = app.screen
-        forms = list(screen.query(ConfigForm))
-        assert len(forms) == len(SECTION_FIELDS)
-
-        ollama = screen.query_one("#form-ollama", ConfigForm)
-        # Ollama must be stacked below Capture with real field height.
-        assert ollama.size.height >= 5
-        assert ollama.region.y > capture.region.y
-
-        forms_container = screen.query_one("#config-forms")
         scroll = screen.query_one("#config-container")
-        # Content taller than the viewport ⇒ VerticalScroll can reveal Ollama+.
-        assert forms_container.virtual_size.height > scroll.size.height
+        seen = []
+        for number, sections in enumerate(TASKS.values(), 1):
+            await pilot.press(f"f{number}")
+            for section in sections:
+                await pilot.click(f"#pick-{section}")
+                await pilot.pause()
+                form = screen.query_one(f"#form-{section}", ConfigForm)
+                assert form.size.height >= 5
+                assert scroll.can_view_partial(form)
+                assert [f for f in screen.query(ConfigForm) if f.display] == [form]
+                seen.append(section)
+                last = SECTION_FIELDS[section][-1]["key"].replace(".", "__")
+                field = form.query_one(f"#field-{section}-{last}")
+                field.focus()
+                await pilot.pause(0.3)
+                assert scroll.can_view_partial(field)
+                assert screen.can_view_partial(screen.query_one("#btn-discard"))
+        assert sorted(seen) == sorted(SECTION_FIELDS)
+        await pilot.press("f3")
+        key = screen.query_one("#field-groq-api-key", Input)
+        await pilot.click("#jump-key")
+        await pilot.pause(0.3)
+        assert key.has_focus and scroll.can_view_partial(key)
+        if size[0] == 80:
+            await pilot.click("#show-changes")
+            await pilot.pause()
+            await pilot.click("#jump-key")
+            for width, height in ((120, 40), (80, 24)):
+                await pilot.resize_terminal(width, height)
+                await pilot.pause(0.3)
+                assert key.has_focus and scroll.can_view_partial(key)
+        key.value = "gsk_dummy_draft"
+        await pilot.press("f2")
+        await pilot.click("#pick-budget")
+        total = screen.query_one("#field-budget-total_tokens", Input)
+        total.value = "-"
+        await pilot.press("f1")
+        assert screen.query_one("#btn-save", Button).disabled
+        if size[0] == 80:
+            await pilot.click("#show-changes")
+            await pilot.pause()
+            assert screen.can_view_partial(screen.query_one("#changed-fields"))
+        assert "gsk_dummy" not in str(screen.query_one("#changed-fields").render())
+        await pilot.click("#btn-config-error")
+        await pilot.pause()
+        assert total.has_focus and total.value == "-"
+        assert scroll.can_view_partial(total)
+        assert key.value == "gsk_dummy_draft"
+        await pilot.press("ctrl+s")
+        assert not (tui_project / ".env").exists()
 
 
 async def test_dirty_navigation_shows_confirm_modal(tui_project: Path) -> None:
@@ -267,3 +295,178 @@ async def test_save_row_visible_above_footer_in_short_terminal(
         # Button bar fully on-screen and ends at/above the Footer.
         assert buttons.region.y + buttons.region.height <= screen.size.height
         assert buttons.region.y + buttons.region.height <= footer.region.y
+
+
+async def test_groq_requires_explicit_consent_and_persists_withdrawal(tui_project: Path) -> None:
+    from textual.widgets import Select
+
+    path = tui_project / ".brain" / "config.json"
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        mode = app.screen.query_one("#field-capture-distill_mode", Select)
+        consent = app.screen.query_one("#field-capture-cloud_distill_acknowledged", Switch)
+        mode.value = "groq"
+        await pilot.pause()
+        assert not consent.value
+        consent.value = True
+        await pilot.pause()
+        await pilot.click("#btn-save")
+        await pilot.pause(0.5)
+        assert json.loads(path.read_text())["capture"]["cloud_distill_acknowledged"]
+        consent.value = False
+        await pilot.pause()
+        await pilot.click("#btn-save")
+        await pilot.pause(0.5)
+        assert not json.loads(path.read_text())["capture"]["cloud_distill_acknowledged"]
+
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        mode = app.screen.query_one("#field-capture-distill_mode", Select)
+        consent = app.screen.query_one("#field-capture-cloud_distill_acknowledged", Switch)
+        assert mode.value == "groq"
+        assert not consent.value
+        mode.value = "rules"
+        await pilot.pause()
+        await pilot.click("#btn-save")
+        await pilot.pause(0.5)
+        capture = json.loads(path.read_text())["capture"]
+        assert capture["distill_mode"] == "rules"
+        assert not capture["cloud_distill_acknowledged"]
+
+
+async def test_navigation_discard_clears_fields_and_key_before_another_save(
+    tui_project: Path,
+) -> None:
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    env_path = tui_project / ".env"
+    env_path.write_text("OTHER_SETTING=keep\n")
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        screen = app.screen
+        screen.query_one("#field-capture-auto_observe", Switch).toggle()
+        screen.query_one("#field-groq-api-key", Input).value = "gsk_discard_this"
+        await pilot.pause()
+        await pilot.click("#btn-back")
+        await pilot.click("#btn-discard-confirm")
+        await pilot.pause(0.5)
+        await pilot.press("c")
+        await pilot.pause(0.5)
+        assert not app.screen.query_one("#field-capture-auto_observe", Switch).value
+        assert app.screen.query_one("#field-groq-api-key", Input).value == ""
+        app.screen.query_one("#field-ollama-auto_select_model", Switch).toggle()
+        await pilot.pause()
+        await pilot.click("#btn-save")
+        await pilot.pause(0.5)
+        saved = json.loads((tui_project / ".brain" / "config.json").read_text())
+        assert saved["ollama"]["auto_select_model"]
+        assert not saved["capture"]["auto_observe"]
+        assert env_path.read_text() == "OTHER_SETTING=keep\n"
+
+
+@pytest.mark.parametrize("original", [b'{"capture":', b'{"budget":{"total_tokens":999999}}'])
+async def test_unreadable_settings_block_key_save_until_retry(
+    tui_project: Path, original: bytes
+) -> None:
+    path = tui_project / ".brain" / "config.json"
+    path.write_bytes(original)
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        screen = app.screen
+        key = screen.query_one("#field-groq-api-key", Input)
+        key.value = "gsk_test_blocked"
+        await pilot.pause()
+        await pilot.click("#btn-save")
+        await pilot.pause(0.5)
+        assert path.read_bytes() == original
+        assert not (tui_project / ".env").exists()
+        assert str(path) in str(screen.query_one("#config-load-error").render())
+        path.write_text("{}\n")
+        await pilot.click("#btn-retry-config")
+        await pilot.pause(0.6)
+        assert screen.query_one("#field-capture-auto_observe", Switch)
+        assert key.value == ""
+
+
+async def test_quit_confirms_dirty_config_and_cancel_keeps_draft(tui_project: Path) -> None:
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        screen = app.screen
+        switch = screen.query_one("#field-capture-auto_observe", Switch)
+        switch.toggle()
+        await pilot.pause()
+        screen.query_one("#btn-back", Button).focus()
+        await pilot.press("q")
+        assert app.screen.query_one("#btn-discard-confirm", Button)
+        await pilot.press("escape")
+        assert app.screen is screen and switch.value
+        await pilot.press("q")
+        await pilot.click("#btn-discard-confirm")
+        await pilot.pause(0.5)
+    assert (tui_project / ".brain" / "config.json").read_text() == "{}\n"
+
+
+async def test_invalid_numeric_edit_stays_visible_and_links_to_field(tui_project: Path) -> None:
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        field = app.screen.query_one("#field-capture-max_neurons_per_plan", Input)
+        for invalid in ("", "-", "999999"):
+            field.value = invalid
+            await pilot.pause()
+            assert field.value == invalid
+            assert app.screen.query_one("#btn-save", Button).disabled
+            assert str(field.parent.parent.query_one(".field-error").render())
+        await pilot.click("#btn-config-error")
+        assert field.has_focus
+        field.value = "17"
+        await pilot.pause()
+        assert not app.screen.query_one("#btn-save", Button).disabled
+
+
+async def test_reverting_fields_clears_dirty_state_but_keeps_key_draft(tui_project: Path) -> None:
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        screen = app.screen
+        switch = screen.query_one("#field-capture-auto_observe", Switch)
+        key = screen.query_one("#field-groq-api-key", Input)
+        switch.toggle()
+        await pilot.pause()
+        switch.toggle()
+        await pilot.pause()
+        assert screen.query_one("#btn-save", Button).disabled
+        key.value = "gsk_test_draft"
+        await pilot.pause()
+        assert not screen.query_one("#btn-save", Button).disabled
+        key.value = ""
+        await pilot.pause()
+        await pilot.click("#btn-back")
+        assert app.screen is not screen
+        assert not app.screen.query("#btn-discard-confirm")
+
+
+async def test_save_preserves_config_that_became_invalid_after_loading(tui_project: Path) -> None:
+    path = tui_project / ".brain" / "config.json"
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.6)
+        app.screen.query_one("#field-groq-api-key", Input).value = "gsk_test_blocked"
+        original = b'{"capture":'
+        path.write_bytes(original)
+        await pilot.pause()
+        await pilot.click("#btn-save")
+        await pilot.pause(0.5)
+        assert path.read_bytes() == original
+        assert not (tui_project / ".env").exists()

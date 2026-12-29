@@ -72,7 +72,7 @@ def test_evaluate_compare_with_vs_without_savings(tmp_path: Path) -> None:
     assert "facts=2/2" in outcome.detail
 
 
-def test_compare_empty_pack_skips_fact_check(tmp_path: Path) -> None:
+def test_compare_empty_pack_fails_without_savings(tmp_path: Path) -> None:
     project_dir = tmp_path
     db_path = project_dir / ".brain" / "brain.db"
     migrate(db_path=db_path, run_integrity_check=False)
@@ -82,7 +82,7 @@ def test_compare_empty_pack_skips_fact_check(tmp_path: Path) -> None:
 
     conn = connect(db_path)
     try:
-        # No relevant neurons — pack may be empty; substrings must not hard-fail.
+        # Empty results cannot establish savings.
         scenario = CompareScenario(
             id="empty",
             query="zzzznonexistenttopic999",
@@ -98,7 +98,9 @@ def test_compare_empty_pack_skips_fact_check(tmp_path: Path) -> None:
     finally:
         conn.close()
 
-    assert "facts=skipped_empty_pack" in outcome.detail or outcome.passed is True
+    assert not outcome.passed
+    assert "reduction=" not in outcome.detail
+    assert "facts=0/1" in outcome.detail
 
 
 def test_run_compare_suite_via_runner(tmp_path: Path, monkeypatch) -> None:
@@ -176,3 +178,30 @@ def test_run_compare_suite_rejects_unknown_via_runner(brain_db: Path) -> None:
 
     with pytest.raises(ValueError, match="unknown bench suite"):
         run_bench_suite("not-a-suite", brain_db)
+
+
+def test_nonempty_pack_cannot_get_credit_for_query_terms(brain_db: Path) -> None:
+    root = brain_db.parent.parent
+    (root / "source.py").write_text("token budget " * 1000)
+    conn = connect(brain_db)
+    try:
+        insert_node(
+            conn, node_id="policy", subtype="decision", title="Token budget policy",
+            content="Token budget truncation keeps important decisions.",
+        )
+        conn.commit()
+        result = evaluate_compare_scenario(
+            conn,
+            CompareScenario(
+                id="echo", query="token budget policy missing_answer",
+                baseline_files=["source.py"], must_include_substrings=("missing_answer",),
+            ),
+            project_dir=root, config=BrainConfig(),
+        )
+    finally:
+        conn.close()
+    assert "included=1" in result.detail
+    assert not result.passed
+    assert "reduction=" not in result.detail
+    summary = format_compare_summary(BenchSuiteResult("compare", 0, 1, [result]))
+    assert "withheld" in summary

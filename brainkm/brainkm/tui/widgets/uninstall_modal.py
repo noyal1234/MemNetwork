@@ -62,7 +62,7 @@ class UninstallModal(ModalScreen[UninstallChoice | None]):
                         id=widget_id,
                         value=kind in self._wired,
                     )
-            yield Checkbox(
+            yield AppPickCheckbox(
                 "Also delete .brain/ — project memory, irreversible",
                 id="uninstall-purge",
                 value=False,

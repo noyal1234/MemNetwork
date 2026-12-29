@@ -282,7 +282,7 @@ def format_suite_result(result: BenchSuiteResult) -> str:
     if result.suite == "token-live":
         lines.append(
             "Live mode: uses project brain.db (graph + neurons). "
-            "Cap pass = pack <= budget.total_tokens."
+            "Requires retrieved evidence and both text and payload within budget."
         )
     if result.suite == "compare":
         lines.append(

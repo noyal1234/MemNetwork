@@ -1,26 +1,16 @@
-"""Fuzzy command search — thin wrapper around Textual's built-in command palette.
-
-Provides a single `Provider` (`BrainkmCommandProvider`) that surfaces two kinds
-of hits when the user opens the palette with `/` (or the default `ctrl+p`):
-
-1. **Navigation** — jump straight to any of the four app screens, or quit.
-2. **CLI reference** — every command registered on the live Typer app
-   (`brainkm.cli.app`), discovered via introspection so the palette can never
-   drift out of sync with the actual CLI surface (see
-   `enumerate_cli_commands`). Selecting one shows its help text and, for
-   commands that map onto something the TUI can already do (e.g. `review
-   list` -> Actions screen), jumps there directly.
-"""
+"""Search for TUI destinations and CLI commands discovered from Typer."""
 
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from rich.markup import escape
+from textual.app import ComposeResult
 from textual.command import DiscoveryHit, Hit, Hits, Provider
-
-if TYPE_CHECKING:
-    pass
+from textual.containers import Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import Button, Static
 
 # Maps a CLI command's full name (e.g. "graph sync") to the TUI screen that
 # lets the user run the equivalent action, so palette hits can jump straight
@@ -87,7 +77,7 @@ def enumerate_cli_commands() -> list[dict[str, str]]:
 
 
 class BrainkmCommandProvider(Provider):
-    """Command palette provider: screen navigation + CLI command reference."""
+    """Find navigation targets and CLI references."""
 
     async def startup(self) -> None:
         try:
@@ -105,17 +95,10 @@ class BrainkmCommandProvider(Provider):
             if score > 0:
                 yield Hit(
                     score,
-                    matcher.highlight(title),
+                    matcher.highlight(f"Navigate · {title}"),
                     partial(self.app.switch_screen, screen_name),
                     help=help_text,
                 )
-
-        yield Hit(
-            1.0 if not query else matcher.match("quit exit"),
-            matcher.highlight("Quit"),
-            self.app.action_quit,
-            help="Exit brainkm configure",
-        )
 
         for entry in self._cli_commands:
             label = f"brainkm {entry['name']}"
@@ -127,26 +110,47 @@ class BrainkmCommandProvider(Provider):
                     if screen_name
                     else partial(self._show_cli_reference, label, entry["help"])
                 )
+                kind = "Navigate" if screen_name else "CLI reference"
                 yield Hit(
                     score,
-                    matcher.highlight(label),
+                    matcher.highlight(f"{kind} · {label}"),
                     command,
-                    help=entry["help"] or "Run via terminal: " + label,
+                    help=(f"Open {screen_name.title()} • " if screen_name else "")
+                    + escape(entry["help"] or "Run from a terminal."),
                 )
 
     def _show_cli_reference(self, label: str, help_text: str) -> None:
-        self.app.notify(
-            help_text or "Run this from a terminal.",
-            title=label,
-            severity="information",
-            timeout=6,
+        self.app.push_screen(
+            ReferenceDialog("CLI REFERENCE", f"{label} --help\n\n{help_text}".rstrip())
         )
 
     async def discover(self) -> Hits:
         """Hits shown before the user types anything."""
         for screen_name, title, help_text in _NAV_COMMANDS:
             yield DiscoveryHit(
-                title,
+                f"Navigate · {title}",
                 partial(self.app.switch_screen, screen_name),
                 help=help_text,
             )
+
+
+class ReferenceDialog(ModalScreen):
+    """A scrollable reference with a close control outside the scroll area."""
+
+    BINDINGS = [("escape", "dismiss", "Close")]
+
+    def __init__(self, heading: str, body: str) -> None:
+        super().__init__()
+        self.heading = heading
+        self.body = body
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="shortcut-guide"):
+            yield Static(self.heading, id="reference-heading")
+            with VerticalScroll(id="reference-content"):
+                yield Static(self.body, markup=False)
+            yield Button("Esc  Close", id="reference-close")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss()

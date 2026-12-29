@@ -211,7 +211,7 @@ def test_pre_tool_abstained_pack_injects_nothing(brain_db) -> None:
     assert result.skipped is True
 
 
-def test_pre_tool_shell_with_path_seed_injects(brain_db) -> None:
+def test_pre_tool_shell_with_impact_intent_injects(brain_db) -> None:
     project_dir = brain_db.parent.parent
     conn = connect(brain_db)
     try:
@@ -229,7 +229,10 @@ def test_pre_tool_shell_with_path_seed_injects(brain_db) -> None:
     payload = json.dumps(
         {
             "tool_name": "Shell",
-            "tool_input": {"command": "rg persist_neuron_hits brainkm/brainkm/services/hooks.py"},
+            "tool_input": {
+                "command": "rg persist_neuron_hits brainkm/brainkm/services/hooks.py",
+                "description": "Check blast radius of hook changes",
+            },
             "session_id": "shell-pack-sess",
         }
     )
@@ -250,3 +253,21 @@ def test_pre_tool_shell_noise_command_skips(brain_db) -> None:
     result = run_pre_tool_use(payload, project_dir=project_dir, config=BrainConfig())
     assert result.skipped is True
     assert result.reason == "no meaningful pre-tool seed"
+
+
+def test_source_lookups_do_not_open_a_brain(tmp_path: Path) -> None:
+    for tool, inputs in [
+        ("Read", {"file_path": "src/hooks.py"}),
+        ("Grep", {"pattern": "BudgetConfig"}),
+        ("Glob", {"pattern": "*.py"}),
+        ("Bash", {"command": "rg BudgetConfig src/config.py"}),
+        ("Shell", {"command": "cat src/hooks.py"}),
+    ]:
+        result = run_pre_tool_use(
+            json.dumps({"tool_name": tool, "tool_input": inputs, "session_id": "simple"}),
+            project_dir=tmp_path,
+            config=BrainConfig(),
+            client="claude",
+        )
+        assert result.skipped and not result.additional_context
+        assert not (tmp_path / ".brain" / "brain.db").exists()

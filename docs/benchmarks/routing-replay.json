@@ -1,0 +1,310 @@
+{
+  "before": {
+    "claude": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 6,
+        "tokens": 498
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 6,
+        "tokens": 498
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 6,
+        "tokens": 498
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 3,
+        "tokens": 249
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 6,
+        "injections": 6,
+        "tokens": 165
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    },
+    "codex": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 6,
+        "injections": 6,
+        "tokens": 165
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    },
+    "cursor": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 6,
+        "injections": 6,
+        "tokens": 165
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    },
+    "antigravity": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 6,
+        "injections": 6,
+        "tokens": 165
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    }
+  },
+  "after": {
+    "claude": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 4,
+        "tokens": 332
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 6,
+        "tokens": 498
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    },
+    "codex": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    },
+    "cursor": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    },
+    "antigravity": {
+      "endtask_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "endtask_memory_v1": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "routine": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "search": {
+        "events": 3,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "shell": {
+        "events": 6,
+        "lookups": 0,
+        "injections": 0,
+        "tokens": 0
+      },
+      "edit": {
+        "events": 2,
+        "lookups": 2,
+        "injections": 2,
+        "tokens": 54
+      }
+    }
+  }
+}

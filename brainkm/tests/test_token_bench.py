@@ -123,3 +123,13 @@ def test_token_suite_live_mode(brain_db) -> None:
     result = run_bench_suite("token", brain_db, live=True)
     assert result.suite == "token-live"
     assert result.total == 10
+
+
+def test_empty_live_brain_cannot_claim_token_savings(brain_db) -> None:
+    result = run_bench_suite("token", brain_db, live=True)
+    assert result.passed == 0
+    assert all("reduction=" not in case.detail for case in result.cases)
+    baseline = brain_db.parent.parent / "example.py"
+    baseline.write_text("value = 1\n" * 100)
+    probe = probe_context_pack(brain_db, "missing evidence", baseline_files=[baseline.name])
+    assert "reduction=" not in probe.detail

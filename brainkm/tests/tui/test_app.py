@@ -57,11 +57,12 @@ async def test_launches_wizard_when_no_brain_dir(tmp_path: Path) -> None:
         assert isinstance(app.screen, WizardScreen)
 
 
-async def test_help_binding_shows_notification(tui_project: Path) -> None:
+async def test_help_binding_opens_dismissible_guide(tui_project: Path) -> None:
     app = BrainkmConfigureApp(project_dir=tui_project)
     async with app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("question_mark")
         await pilot.pause()
-        # No crash is the primary assertion; notify() queues a toast.
-        assert app.screen is not None
+        assert app.screen.query_one("#shortcut-guide")
+        await pilot.press("escape")
+        assert isinstance(app.screen, DashboardScreen)

@@ -22,6 +22,7 @@ from brainkm.services.handover import parse_precompact_hook_payload
 from brainkm.services.learning import persist_neuron_hits, process_post_tool
 from brainkm.services.mcp_results import filter_active_memory_ids
 from brainkm.services.memory import new_ulid
+from brainkm.services.routing import is_source_lookup, needs_memory_hint
 from brainkm.services.session_activity import flush_use_counts, record_neuron_activity
 from brainkm.services.snapshot import (
     _TOOL_SEARCH_SELECT,
@@ -841,6 +842,24 @@ def run_pre_tool_use(
             reason="tool not matched",
         )
 
+    # A path makes a useful edit seed, but a file read alone is no reason
+    # to retrieve memories or spend the session's limited reminder budget.
+    inputs = _tool_input_from_payload(data)
+    hint = needs_memory_hint(str(inputs.get("description") or inputs.get("query") or ""))
+    if nudge_matched and not hint:
+        nudge_matched = False
+    if pack_matched and _pattern_matches_tool("run_terminal", tool_name) and not hint:
+        command = _shell_command_from_payload(data) or ""
+        if is_source_lookup(command):
+            pack_matched = False
+    if not pack_matched and not nudge_matched:
+        return HookRunResult(
+            hook="PreToolUse",
+            session_id=session_id,
+            skipped=True,
+            reason="no meaningful pre-tool seed",
+        )
+
     migrate(project_dir=project_dir, run_integrity_check=False)
     conn = connect(brain_db_path(project_dir))
     pack = None
@@ -1135,7 +1154,8 @@ def _maybe_routing_nudge(
         return None
 
     nudge_count = conn.execute(
-        "SELECT COUNT(*) AS c FROM session_activity WHERE session_id = ? AND kind = 'routing_nudge'",
+        "SELECT COUNT(*) AS c FROM session_activity "
+        "WHERE session_id = ? AND kind = 'routing_nudge'",
         (session_id,),
     ).fetchone()["c"]
     if nudge_count >= cfg.injection.routing_nudge_max_per_session:
@@ -1157,18 +1177,10 @@ def _maybe_routing_nudge(
             "or a single file's history, use recall/traverse/context_pack/trace_changes "
             f'instead of re-deriving. session_id="{session_id}"'
         )
-    # Escalate urgency by prior nudge count (shared budget across UserPrompt + PreTool).
-    if nudge_count == 0:
-        return (
-            f'brainkm tools not loaded — run ToolSearch "{_TOOL_SEARCH_SELECT}" now, '
-            f'then pass session_id="{session_id}" on every brainkm call.'
-        )
     return (
-        f"Still no recent brainkm MCP this session — REQUIRED: ToolSearch "
-        f'"{_TOOL_SEARCH_SELECT}", then recall/traverse/context_pack for '
-        f'decisions/blast-radius/multi-file. session_id="{session_id}"'
+        f'For unresolved history or impact, load once via ToolSearch "{_TOOL_SEARCH_SELECT}" '
+        f'and pass session_id="{session_id}". Skip for direct source checks.'
     )
-
 
 
 def run_user_prompt_submit(
@@ -1183,7 +1195,9 @@ def run_user_prompt_submit(
     data = _parse_hook_object(raw)
     session_id = _session_id_from_payload(data)
 
-    if session_id:
+    db_path = brain_db_path(project_dir)
+    # Preserve the binding used by later explicit MCP calls, even for direct reads.
+    if session_id and db_path.is_file():
         from brainkm.services.hook_session import set_last_hook_session
 
         set_last_hook_session(
@@ -1193,10 +1207,26 @@ def run_user_prompt_submit(
             project_dir=project_dir,
         )
 
-    conn = connect(brain_db_path(project_dir))
+    prompt = ""
+    for key in ("prompt", "user_prompt", "message", "text"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            prompt = value
+            break
+    should_nudge = cfg.injection.routing_nudge and session_id and needs_memory_hint(prompt)
+    if not should_nudge and not (prompt and cfg.capture.auto_observe):
+        return HookRunResult(
+            hook="UserPromptSubmit",
+            session_id=session_id,
+            skipped=True,
+            reason="missing prompt" if not prompt else "auto_observe disabled",
+        )
+    conn = connect(db_path)
     try:
-        nudge = _maybe_routing_nudge(conn, session_id, cfg, client=client)
-        conn.commit()
+        nudge = None
+        if should_nudge:
+            nudge = _maybe_routing_nudge(conn, session_id, cfg, client=client)
+            conn.commit()
 
         if not cfg.capture.auto_observe:
             return HookRunResult(
@@ -1206,21 +1236,6 @@ def run_user_prompt_submit(
                 reason="auto_observe disabled",
                 additional_context=nudge,
             )
-        prompt = ""
-        for key in ("prompt", "user_prompt", "message", "text"):
-            value = data.get(key)
-            if isinstance(value, str) and value.strip():
-                prompt = value
-                break
-        if not prompt:
-            return HookRunResult(
-                hook="UserPromptSubmit",
-                session_id=session_id,
-                skipped=nudge is None,
-                reason="missing prompt",
-                additional_context=nudge,
-            )
-
         from brainkm.services.observe import record_prompt_observation
 
         obs = record_prompt_observation(

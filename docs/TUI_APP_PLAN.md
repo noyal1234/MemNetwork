@@ -233,7 +233,7 @@ Built for readability on both dark and light terminal backgrounds. Uses Textual 
 ║  │  01J7...XZQR  │ decision │ 0.42       │ JWT vs session co…  │   ║
 ║  │  01J7...LMNP  │ rule     │ 0.38       │ Max retry count …  │   ║
 ║  │  01J7...ABCD  │ pivot    │ 0.55       │ Switched from REST  │   ║
-║  │                              [Approve]  [Reject]  [Inspect] │   ║
+║  │                              [Approve] [Archive]  [Inspect] │   ║
 ║  └─────────────────────────────────────────────────────────────┘   ║
 ║                                                                    ║
 ╠══════════════════════════════════════════════════════════════════════╣
@@ -317,9 +317,13 @@ Footer {
 | `Tab` / `Shift+Tab` | Forms | Navigate between fields |
 | `Enter` | Forms | Submit / confirm |
 | `Escape` | Overlays | Close modal / cancel |
-| `j` / `k` | Review table | Navigate rows |
-| `y` | Review table | Approve selected neuron |
-| `n` | Review table | Reject selected neuron |
+| `↑` / `↓` | Focused review table | Navigate rows |
+| `Enter` | Visible, focused review row | Open the full record |
+| `y` | Visible, focused review row or detail dialog | Approve and set confidence to 1.00 |
+| `n` | Visible, focused review row or detail dialog | Request confirmation before removing the record from review and active recall |
+| `u` | Dashboard | Undo the last review archive |
+
+At 80×24, the detail dialog stacks the source, path and ID below the body. At 120×40, it shows them alongside the body. Scroll the record with the arrow keys or Page Up and Page Down. The action buttons stay visible. Escape closes the dialog or cancels an archive without changing the record.
 
 ---
 
@@ -427,31 +431,16 @@ Each action is a button that spawns a Textual `Worker`. Output is captured line-
 
 ### Phase 4 — First-run wizard
 
-**Purpose:** Guided alternative to manually running `brainkm install --client …` + doctor commands. Activated automatically when `.brain/` does not exist, or via the `w` keybinding.
+The wizard opens when the project database or configuration is missing. Press **W** to revisit setup. At 80×24 the log temporarily replaces the current question. At 120×40 the setup plan or log sits alongside the active stage.
 
-**Steps (sequential screens) — as of 0.9.0:**
+| Stage | What happens |
+|---|---|
+| **1. Project** | Confirm the project directory. Existing files are detected before installation. |
+| **2. Apps** | Choose Cursor, Claude Code, Antigravity or Codex. Existing wiring is preselected. Fresh projects default to Cursor. Select at least one app. |
+| **3. Review & Install** | Review the selected files, transport and capture settings. Install enables Auto Observe and connects the selected clients. One app uses stdio. Multiple apps share HTTP. |
+| **4. Verify** | Check the database and each client's hooks and transport, including bearer configuration for HTTP. Shared projects offer **Start Brain**. Skipped and failed installs offer **Resume Setup**. |
 
-```mermaid
-flowchart LR
-    A["1. Project dir"] --> B["2. Which apps"]
-    B --> C["3. Set up brain"]
-    C --> D["4. Hardware doctor"]
-    D --> E["5. Semantic Quality"]
-    E --> F["6. Distill mode"]
-    F --> G["7. Cursor Agent CLI optional"]
-    G --> H["8. API key optional"]
-    H --> I["9. Graph sync optional"]
-    I --> J["10. Viz WebLLM optional"]
-    J --> K["Done + Start Brain if shared"]
-```
-
-| Step | What happens | Service call |
-|------|-------------|-------------|
-| **1. Project dir** | Confirm `--project-dir` or `cwd`. Warn if `.brain/` already exists. Auto-advances. | — |
-| **2. Which apps** | Checkboxes: Cursor / Claude / Antigravity / Codex. **Pre-selects clients already wired on disk** (MCP or hooks present); fresh projects soft-default Cursor only (no “recommended” label). One app = simple stdio; two+ = shared HTTP. | checkboxes → `shared_mode` |
-| **3. Set up brain** | `run_install` (+ `connect` for extra apps); always enables `auto_observe`. Step copy lists **only selected apps**: Cursor → `.cursor/hooks.json`; Claude → `.claude/settings.json` + `.mcp.json`; Antigravity → `.agents/` (`serverUrl` for HTTP); Codex → `.codex/config.toml` + `hooks.json` (trust `/hooks`). | `install` / `connect` |
-| **4–10** | Same as before (doctor, semantic, distill, …). Distill radios include `claude` / `antigravity` / `codex`. | — |
-| **Done** | Plain next steps (client tips when selected). Shared mode: **Start Brain** button (background `serve`). | `serve_helper.start_serve_background` |
+**Optional setup** opens hardware checks, semantic retrieval, distillation, relevant CLI helpers, Groq key entry, graph sync and visualization model prefetch. Skip individual options or choose **Summary** to return to Verify. Groq requires explicit consent. Opening the summary does not authorize downloads.
 
 Dashboard **Shared Brain** panel shows Observe on/off, package vs serve version (warns when stale after a bump), and **Start / Restart / Stop**. Claude → **Claude hooks**; Antigravity `.agents/` → **AGY hooks**; Codex `.codex/` → **Codex hooks**.
 

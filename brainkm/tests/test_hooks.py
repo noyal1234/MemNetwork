@@ -370,7 +370,7 @@ def test_session_start_claude_pack_has_toolsearch_lead_in(tmp_path: Path) -> Non
         client="claude",
     )
     assert result.additional_context is not None
-    assert "Load brainkm tools first" in result.additional_context
+    assert "Only load tools when needed" in result.additional_context
     assert "ToolSearch" in result.additional_context
     assert "Frozen at session start" in result.additional_context
     assert "mcp__brainkm__recall" in result.additional_context
@@ -515,7 +515,8 @@ def test_user_prompt_submit_nudge_suppressed_once_brainkm_used(tmp_path: Path) -
     try:
         conn.execute(
             """
-            INSERT INTO session_activity (id, session_id, kind, node_id, tool_name, source, created_at)
+            INSERT INTO session_activity
+                (id, session_id, kind, node_id, tool_name, source, created_at)
             VALUES (?, ?, 'tool_use', NULL, 'traverse', 'mcp', datetime('now'))
             """,
             (new_ulid(), session_id),
@@ -539,7 +540,7 @@ def test_user_prompt_submit_nudge_capped_per_session(tmp_path: Path) -> None:
     cfg = BrainConfig(injection={"routing_nudge_max_per_session": 1})
 
     first = run_user_prompt_submit(
-        json.dumps({"session_id": session_id, "prompt": "first prompt"}),
+        json.dumps({"session_id": session_id, "prompt": "what changed in auth.py?"}),
         project_dir=tmp_path,
         config=cfg,
         client="claude",
@@ -547,7 +548,7 @@ def test_user_prompt_submit_nudge_capped_per_session(tmp_path: Path) -> None:
     assert first.additional_context is not None
 
     second = run_user_prompt_submit(
-        json.dumps({"session_id": session_id, "prompt": "second prompt"}),
+        json.dumps({"session_id": session_id, "prompt": "what calls authenticate?"}),
         project_dir=tmp_path,
         config=cfg,
         client="claude",
@@ -586,7 +587,8 @@ def test_build_claude_hook_stdout_user_prompt_submit_injects_context() -> None:
 def test_pre_tool_read_triggers_routing_nudge(tmp_path: Path) -> None:
     migrate(project_dir=tmp_path, run_integrity_check=False)
     result = run_pre_tool_use(
-        json.dumps({"tool_name": "Read", "session_id": "sess-read-nudge"}),
+        json.dumps({"tool_name": "Read", "session_id": "sess-read-nudge",
+                    "tool_input": {"description": "Investigate previous decisions"}}),
         project_dir=tmp_path,
         config=BrainConfig(),
         client="claude",
@@ -621,7 +623,8 @@ def test_routing_nudge_rearms_after_drift(tmp_path: Path) -> None:
     try:
         conn.execute(
             """
-            INSERT INTO session_activity (id, session_id, kind, node_id, tool_name, source, created_at)
+            INSERT INTO session_activity
+                (id, session_id, kind, node_id, tool_name, source, created_at)
             VALUES (?, ?, 'tool_use', NULL, 'recall', 'mcp', datetime('now', '-1 minute'))
             """,
             (new_ulid(), session_id),
@@ -629,7 +632,8 @@ def test_routing_nudge_rearms_after_drift(tmp_path: Path) -> None:
         for i in range(3):
             conn.execute(
                 """
-                INSERT INTO session_activity (id, session_id, kind, node_id, tool_name, source, created_at)
+                INSERT INTO session_activity
+                (id, session_id, kind, node_id, tool_name, source, created_at)
                 VALUES (?, ?, 'tool_use', NULL, 'Read', 'post_tool', datetime('now'))
                 """,
                 (new_ulid(), session_id),
@@ -639,7 +643,7 @@ def test_routing_nudge_rearms_after_drift(tmp_path: Path) -> None:
         conn.close()
 
     result = run_user_prompt_submit(
-        json.dumps({"session_id": session_id, "prompt": "still editing"}),
+        json.dumps({"session_id": session_id, "prompt": "what changed in auth.py?"}),
         project_dir=tmp_path,
         config=cfg,
         client="claude",
@@ -658,7 +662,8 @@ def _seed_drift_activity(tmp_path: Path, session_id: str, *, drift_calls: int = 
     try:
         conn.execute(
             """
-            INSERT INTO session_activity (id, session_id, kind, node_id, tool_name, source, created_at)
+            INSERT INTO session_activity
+                (id, session_id, kind, node_id, tool_name, source, created_at)
             VALUES (?, ?, 'tool_use', NULL, 'recall', 'mcp', datetime('now', '-1 minute'))
             """,
             (new_ulid(), session_id),
@@ -666,7 +671,8 @@ def _seed_drift_activity(tmp_path: Path, session_id: str, *, drift_calls: int = 
         for _ in range(drift_calls):
             conn.execute(
                 """
-                INSERT INTO session_activity (id, session_id, kind, node_id, tool_name, source, created_at)
+                INSERT INTO session_activity
+                (id, session_id, kind, node_id, tool_name, source, created_at)
                 VALUES (?, ?, 'tool_use', NULL, 'Read', 'post_tool', datetime('now'))
                 """,
                 (new_ulid(), session_id),
@@ -689,7 +695,7 @@ def test_drift_nudge_fires_for_cursor_without_toolsearch_copy(tmp_path: Path) ->
     _seed_drift_activity(tmp_path, session_id, drift_calls=3)
 
     result = run_user_prompt_submit(
-        json.dumps({"session_id": session_id, "prompt": "still editing"}),
+        json.dumps({"session_id": session_id, "prompt": "what changed in auth.py?"}),
         project_dir=tmp_path,
         config=cfg,
         client="cursor",
@@ -708,7 +714,7 @@ def test_drift_nudge_fires_for_antigravity_without_toolsearch_copy(tmp_path: Pat
     _seed_drift_activity(tmp_path, session_id, drift_calls=3)
 
     result = run_user_prompt_submit(
-        json.dumps({"session_id": session_id, "prompt": "still editing"}),
+        json.dumps({"session_id": session_id, "prompt": "what changed in auth.py?"}),
         project_dir=tmp_path,
         config=cfg,
         client="antigravity",
@@ -730,7 +736,7 @@ def test_never_loaded_nudge_stays_claude_only_and_does_not_burn_budget(
 
     for _ in range(3):
         result = run_user_prompt_submit(
-            json.dumps({"session_id": session_id, "prompt": "hi"}),
+            json.dumps({"session_id": session_id, "prompt": "what calls authenticate?"}),
             project_dir=tmp_path,
             config=cfg,
             client="cursor",
@@ -960,3 +966,28 @@ def test_run_agent_stop_flushes_use_counts_for_cursor(tmp_path: Path) -> None:
     )
     assert result.hook == "Stop"
     assert result.skipped is False
+
+
+def test_routine_lookup_preserves_nudge_for_history(tmp_path: Path) -> None:
+    migrate(project_dir=tmp_path, run_integrity_check=False)
+    cfg = BrainConfig(injection={"routing_nudge_max_per_session": 1})
+    prompts = ("Where is BudgetConfig defined?", "Run the unit tests", "Why did we pick SQLite?")
+    for prompt in prompts:
+        result = run_user_prompt_submit(
+            json.dumps({"session_id": "mixed", "prompt": prompt}),
+            project_dir=tmp_path,
+            config=cfg,
+            client="claude",
+        )
+        assert bool(result.additional_context) == prompt.startswith("Why")
+
+
+def test_simple_prompt_without_capture_needs_no_database(tmp_path: Path) -> None:
+    result = run_user_prompt_submit(
+        json.dumps({"session_id": "direct", "prompt": "What is the default in config.py?"}),
+        project_dir=tmp_path,
+        config=BrainConfig(capture={"auto_observe": False}),
+        client="claude",
+    )
+    assert result.skipped
+    assert not brain_db_path(tmp_path).exists()

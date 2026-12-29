@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
+from brainkm.bench.evidence import retrieved_text
 from brainkm.bench.results import BenchCaseResult, BenchSuiteResult
 from brainkm.bench.token_bench import connect_for_bench, measure_baseline_tokens
 from brainkm.config import set_skip_rolling_scores
@@ -84,37 +85,21 @@ def evaluate_compare_scenario(
     under_cap = pack_tokens <= cap and payload_tokens <= cap
     saves_tokens = pack_tokens < baseline_tokens
 
-    pack_lower = pack.pack_text.lower()
-    missing_facts: list[str] = []
-    facts_checked = False
-    included = len(pack.truncation.included_ids)
-    if scenario.must_include_substrings:
-        if included == 0:
-            # Empty/abstained pack (header-only tokens) — do not fail on missing phrases.
-            facts_note = "facts=skipped_empty_pack"
-        else:
-            facts_checked = True
-            for phrase in scenario.must_include_substrings:
-                if phrase.lower() not in pack_lower:
-                    missing_facts.append(phrase)
-            hit = len(scenario.must_include_substrings) - len(missing_facts)
-            total = len(scenario.must_include_substrings)
-            facts_note = f"facts={hit}/{total}"
-            if missing_facts:
-                facts_note += f" missing={','.join(missing_facts)}"
-    else:
-        facts_note = "facts=n/a"
-
-    facts_ok = (not facts_checked) or (not missing_facts)
-    passed = under_cap and saves_tokens and facts_ok
-
-    ratio_text = f"{ratio:.1f}x" if pack_tokens > 0 and ratio != float("inf") else "n/a"
+    evidence = retrieved_text(pack).lower()
+    required = scenario.must_include_substrings
+    missing = [phrase for phrase in required if phrase.lower() not in evidence]
+    passed = bool(evidence) and not missing and under_cap and saves_tokens
     detail = (
-        f"without={baseline_tokens} with={pack_tokens}/{cap} "
-        f"payload={payload_tokens}/{cap} reduction={reduction:.0%} "
-        f"savings={ratio_text} included={len(pack.truncation.included_ids)} "
-        f"omitted={len(pack.truncation.omitted_ids)} {facts_note}"
+        f"without={baseline_tokens} with={pack_tokens}/{cap} payload={payload_tokens}/{cap} "
+        f"included={len(pack.truncation.included_ids)} omitted={len(pack.truncation.omitted_ids)} "
+        f"facts={len(required) - len(missing)}/{len(required)}"
     )
+    if not evidence:
+        detail += " no_evidence"
+    if missing:
+        detail += f" missing={','.join(missing)}"
+    if passed:
+        detail += f" reduction={reduction:.2%} savings={ratio:.1f}x"
     return BenchCaseResult(name=scenario.id, passed=passed, detail=detail)
 
 
@@ -149,6 +134,8 @@ def format_compare_summary(result: BenchSuiteResult) -> str:
     """Aggregate with/without savings line for compare suite output."""
     if result.suite != "compare" or not result.cases:
         return ""
+    if result.passed != result.total:
+        return f"Savings withheld: {result.total - result.passed}/{result.total} scenarios failed."
     reductions: list[float] = []
     ratios: list[float] = []
     for case in result.cases:
@@ -170,7 +157,7 @@ def format_compare_summary(result: BenchSuiteResult) -> str:
     if not reductions:
         return ""
     avg = sum(reductions) / len(reductions)
-    parts = [f"Average with-vs-without reduction: {avg:.0%} across {len(reductions)} scenarios"]
+    parts = [f"Average with-vs-without reduction: {avg:.2%} across {len(reductions)} scenarios"]
     if ratios:
         avg_ratio = sum(ratios) / len(ratios)
         parts.append(f"(~{avg_ratio:.1f}x fewer tokens with brain)")

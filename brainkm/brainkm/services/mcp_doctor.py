@@ -255,7 +255,8 @@ def _claude_mcpjson_approval_note(root: Path) -> str | None:
         return "~/.claude.json is not valid JSON — cannot verify brainkm MCP approval state"
     if not isinstance(data, dict):
         return None
-    project = data.get("projects", {}).get(str(root)) if isinstance(data.get("projects"), dict) else None
+    projects = data.get("projects")
+    project = projects.get(str(root)) if isinstance(projects, dict) else None
     if not isinstance(project, dict):
         return None
 
@@ -846,7 +847,8 @@ def inspect_codex_wiring(project_dir: Path) -> list[str]:
     return notes
 
 
-def _client_status(project_dir: Path, client: str) -> ClientWireStatus:
+def inspect_client_status(project_dir: Path, client: str) -> ClientWireStatus:
+    """Read a client’s local MCP and hook wiring without probing the server."""
     mcp_path = mcp_config_path_for_client(project_dir, client)
     hooks_path = hooks_path_for_client(project_dir, client)
     if client == "claude":
@@ -942,7 +944,7 @@ def build_mcp_doctor_report(
     resolved_port = port or cfg.mcp.http_port
     health_ok, health_detail = probe_health(host=resolved_host, port=resolved_port)
     clients = [
-        _client_status(root, name)
+        inspect_client_status(root, name)
         for name in ("cursor", "claude", "antigravity", "codex", "generic")
     ]
 
