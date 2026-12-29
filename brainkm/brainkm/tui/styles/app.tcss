@@ -81,10 +81,6 @@ Footer > .footer--highlight {
     background: $bk-surface-high;
 }
 
-.status-panel.-loading {
-    opacity: 0.75;
-}
-
 .status-panel .panel-title {
     text-style: bold;
     color: $bk-primary;
@@ -1228,3 +1224,24 @@ RadioButton:focus > .toggle--button {
 #reference-content { border: blank; }
 #reference-content:focus { border: round $bk-primary; }
 #wizard-workspace #wizard-log:focus-within { border: round $bk-primary; }
+
+#wizard-workspace RadioButton > .toggle--button,
+#wizard-workspace Checkbox > .toggle--button {
+    color: $bk-text; background: $bk-surface;
+}
+#wizard-workspace RadioSet:focus RadioButton.-selected > .toggle--label,
+#wizard-workspace Checkbox:focus > .toggle--label {
+    background: $bk-primary-container; color: $bk-focus-text; text-style: bold underline;
+}
+
+/* Keep toolbar labels visible at 60 columns. */
+.narrow-toolbar #dash-nav Button,
+.narrow-toolbar #action-groups Button,
+.narrow-toolbar #config-tasks Button,
+.narrow-toolbar #config-sections Button,
+.narrow-toolbar #config-buttons Button {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+.narrow-toolbar #config-buttons Button { width: auto; }

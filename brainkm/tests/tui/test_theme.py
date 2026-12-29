@@ -63,6 +63,7 @@ def test_theme_text_contrast(ansi) -> None:
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])
 @pytest.mark.parametrize("ansi", [False, True])
 async def test_focus_and_palette_across_screens(tui_project, monkeypatch, size, ansi) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setenv("COLORTERM", "truecolor")
     monkeypatch.setenv("BRAINKM_TUI_ANSI16", "1" if ansi else "0")
@@ -98,6 +99,39 @@ async def test_focus_and_palette_across_screens(tui_project, monkeypatch, size, 
         await pilot.press(*"version")
         await pilot.pause(0.35)
         assert app.screen.focused is not None
-        assert app.screen.can_view_partial(app.screen.focused)
+        assert app.screen.region.contains_region(app.screen.focused.region)
         rows = "\n".join(strip.text for strip in app.screen._compositor.render_strips())
-        assert "CLI reference · brainkm version" in rows
+        assert "version" in rows and "CLI reference · brainkm version" in rows
+
+
+@pytest.mark.parametrize("size", [(60, 20), (80, 24), (100, 36), (120, 40), (160, 50)])
+async def test_layout_a_toolbars_and_keyboard_focus(tui_project, size) -> None:
+    from textual.widgets import Input
+
+    app = BrainkmConfigureApp(project_dir=tui_project)
+    async with app.run_test(size=size) as pilot:
+        for shortcut, labels in (
+            ("d", ["D Home" if size[0] == 60 else "D Dashboard", "/ Search", "? Help"]),
+            ("c", ["F1 Capture", "F4 Advanced", "Save", "Discard"]),
+            ("a", ["F1 Inspection", "F4 Removal", "OUTPUT"]),
+            ("w", ["1 Project", "4 Verify", "Continue"]),
+        ):
+            await pilot.press(shortcut)
+            await pilot.pause(0.4)
+            screen = app.screen
+            rows = "\n".join(strip.text for strip in screen._compositor.render_strips())
+            for label in labels:
+                assert label in rows, (size, shortcut, label)
+            await pilot.press("tab")
+            await pilot.pause()
+            assert screen.focused is not None and screen.can_view_partial(screen.focused)
+            if shortcut == "c":
+                await pilot.press("f2")
+                await pilot.click("#pick-budget")
+                field = screen.query_one("#field-budget-total_tokens", Input)
+                field.value = "-"
+                await pilot.pause()
+                jump = screen.query_one("#btn-config-error", Button)
+                assert screen.can_view_entire(jump)
+                await pilot.click("#btn-discard")
+                await pilot.pause(0.5)

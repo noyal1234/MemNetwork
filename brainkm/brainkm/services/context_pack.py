@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 from brainkm.models.brain_config import BrainConfig
@@ -25,11 +26,12 @@ from brainkm.services.retrieval.pack_graph import (
     _MAX_SEEDS,
     _collect_graph_neighborhood,
     _memories_about_seeds,
-    _node_row,
     _resolve_graph_seeds,
     _resolve_seed_ref_ids,
+    indexed_symbol_match,
 )
 from brainkm.services.retrieval.pack_graph import resolve_pack_code_ref as resolve_pack_code_ref
+from brainkm.services.retrieval.pack_precision import focus_memories
 from brainkm.services.retrieval.pack_render import MAX_PACK_QUERY_TOKENS as MAX_PACK_QUERY_TOKENS
 from brainkm.services.retrieval.pack_render import MAX_QUERY_CHARS as MAX_QUERY_CHARS
 from brainkm.services.retrieval.pack_render import (
@@ -38,6 +40,7 @@ from brainkm.services.retrieval.pack_render import (
     _summarize_memory_content,
 )
 from brainkm.services.retrieval.procedures import _is_procedure_intent, _select_procedures_for_pack
+from brainkm.services.retrieval.relevance import QueryEvidence
 from brainkm.services.retrieval.seeds import (
     _PATH_RE,
     _project_relative_seed,
@@ -152,29 +155,23 @@ def compile_context_pack(
         project_dir=project_dir,
         extra_seed_ids=merged_extra or None,
     )
-    code_seed_refs: list[str] = []
+    evidence = QueryEvidence.parse(query)
+    code_seed_refs = [node.node_id for node in recall.nodes if node.kind == "code"]
     for ranked in recall.nodes:
-        row = _node_row(conn, ranked.node_id)
-        if row is None or row["kind"] != "code":
+        if ranked.kind != "memory":
             continue
-        path = (row["path"] or "").strip()
-        code_seed_refs.append(path if path else ranked.node_id)
-    for ranked in recall.nodes:
-        row = _node_row(conn, ranked.node_id)
-        if row is None or row["kind"] != "memory":
-            continue
-        cleaned = filter_outbound_text(row["title"] or "", row["content"], require_noise_gate=True)
+        cleaned = filter_outbound_text(ranked.title or "", ranked.content, require_noise_gate=True)
         if cleaned is None:
             continue
         content = cleaned.content or None
         if use_summary and content:
             content = _summarize_memory_content(
                 content,
-                row["subtype"],
+                ranked.subtype,
                 decision_egress_lossy=config.compression.decision_egress_lossy,
                 decision_egress_min_pct=config.compression.decision_egress_min_pct,
                 conn=conn,
-                neuron_id=row["id"],
+                neuron_id=ranked.node_id,
                 query=query,
                 cache_ttl_seconds=config.compression.cache_ttl_seconds,
             )
@@ -183,14 +180,14 @@ def compile_context_pack(
             score *= _SEED_ABOUT_BOOST
         neuron_lines.append(
             BudgetLine(
-                node_id=row["id"],
-                kind=row["kind"],
-                subtype=row["subtype"],
+                node_id=ranked.node_id,
+                kind=ranked.kind,
+                subtype=ranked.subtype,
                 title=cleaned.title,
                 content=content,
                 tokens=line_tokens(cleaned.title, content),
                 priority=min(
-                    pack_priority_for(row["kind"], row["subtype"], debug=debug_intent),
+                    pack_priority_for(ranked.kind, ranked.subtype, debug=debug_intent),
                     4,
                 ),
                 score=score,
@@ -200,10 +197,18 @@ def compile_context_pack(
     # Soft-boost before subtype caps (score-sorted top-N within capped subtypes).
     neuron_lines = _apply_memory_subtype_caps(neuron_lines, debug=debug_intent)
 
+    neuron_lines = focus_memories(
+        neuron_lines, query, protected=about_boost_ids.union(merged_extra)
+    )
+    # Keep the strongest answer first through subtype sorting, MMR and
+    # truncation. Resolve ties with the original subtype ordering.
+    if neuron_lines:
+        neuron_lines[0] = replace(neuron_lines[0], priority=0)
     if config.compression.pack_dedup:
         neuron_lines = dedup_budget_lines(
             neuron_lines,
             use_embeddings=config.semantic_enabled(),
+            prefer_score=True,
         )
     if config.compression.pack_diversity:
         neuron_lines = mmr_diversify(neuron_lines)
@@ -241,11 +246,15 @@ def compile_context_pack(
         else:
             graph_hint = GRAPH_HINT
 
+    elif evidence.code_types and not recall.abstained:
+        graph_lines, graph_results = indexed_symbol_match(recall, evidence.code_types)
+
     proc_lines = _select_procedures_for_pack(
         conn,
         query,
         seed_refs=seed_refs,
         seed_ids=resolved_seed_ids,
+        ranked_ids=tuple(n.node_id for n in recall.nodes if n.kind == "procedure"),
     )
 
     pack_abstained = _should_abstain_pack(
@@ -265,6 +274,18 @@ def compile_context_pack(
                 "Low-confidence pack — no path/symbol seed and recall abstained; "
                 "retry with a file path or symbol (or use recall/traverse)."
             )
+
+    if (
+        evidence.code_types and any(line.subtype in evidence.code_types for line in graph_lines)
+    ) or (evidence.steps and proc_lines):
+        # Once the requested answer is present, omit unresolved requests for it.
+        neuron_lines = [
+            line
+            for line in neuron_lines
+            if line.node_id in about_boost_ids
+            or line.node_id in merged_extra
+            or not evidence.unresolved(line.subtype, line.content or "")
+        ]
 
     channels = {
         "neurons": neuron_lines,
@@ -294,7 +315,8 @@ def compile_context_pack(
 
     pre_sections: list[str] = []
     if not graph_ok:
-        pre_sections.extend(["> Graph unavailable — FTS-only neighborhood.", ""])
+        message = "indexed symbol only" if graph_lines else "FTS-only neighborhood"
+        pre_sections.extend([f"> Graph unavailable — {message}.", ""])
     elif graph_hint:
         pre_sections.extend([f"> {graph_hint}", ""])
 
@@ -458,6 +480,10 @@ def _should_abstain_pack(
         return False
     if _query_has_strong_seed(query):
         return False
+    if graph_lines and not recall_abstained:
+        requested = QueryEvidence.parse(query).code_types
+        if any(line.subtype in requested for line in graph_lines):
+            return False
     if neuron_lines and not recall_abstained:
         return False
     # Recall abstained (or empty) with no path/symbol seed → do not trust FTS

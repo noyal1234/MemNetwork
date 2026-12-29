@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from textual.content import Content
 from textual.style import Style
-from textual.widgets import Checkbox
+from textual.widgets import Checkbox, RadioButton
 
 
 class AppPickCheckbox(Checkbox):
@@ -32,3 +32,11 @@ class AppPickCheckbox(Checkbox):
             (inner, button_style),
             (self.BUTTON_RIGHT, side_style),
         )
+
+
+class ChoiceRadioButton(RadioButton):
+    """Distinguish the chosen option by shape in a monochrome terminal."""
+
+    @property
+    def BUTTON_INNER(self) -> str:
+        return "●" if self.value else "○"

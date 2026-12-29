@@ -25,7 +25,7 @@ from textual.worker import Worker, WorkerState
 from brainkm.db.paths import brain_db_path
 from brainkm.services.distill_status import DISTILL_MODE_LABELS, PRIMARY_DISTILL_MODES
 from brainkm.tui.theme import escape_markup
-from brainkm.tui.widgets.app_pick import AppPickCheckbox
+from brainkm.tui.widgets.app_pick import AppPickCheckbox, ChoiceRadioButton
 from brainkm.tui.widgets.rich_log_panel import RichLogPanel
 
 # ---------------------------------------------------------------------------
@@ -236,16 +236,16 @@ class WizardScreen(Screen):
                         yield Static("", id="wizard-semantic-recommend")
                         yield Static("", id="wizard-semantic-deps")
                         with RadioSet(id="wizard-semantic-radio"):
-                            yield RadioButton(
+                            yield ChoiceRadioButton(
                                 "Enable MiniLM quality (~90 MB download)",
                                 id="radio-semantic-enable",
                             )
-                            yield RadioButton(
+                            yield ChoiceRadioButton(
                                 "Skip — keep hashing embeddings (recommended on small RAM)",
                                 value=True,
                                 id="radio-semantic-skip",
                             )
-                        yield Checkbox(
+                        yield AppPickCheckbox(
                             "Also enable cross-encoder rerank (slower, more precise)",
                             id="wizard-rerank-check",
                             value=False,
@@ -261,12 +261,12 @@ class WizardScreen(Screen):
                         )
                         with RadioSet(id="wizard-distill-radio"):
                             for i, mode in enumerate(PRIMARY_DISTILL_MODES):
-                                yield RadioButton(
+                                yield ChoiceRadioButton(
                                     DISTILL_MODE_LABELS[mode],
                                     value=(i == 0),
                                     id=f"radio-distill-{mode}",
                                 )
-                        consent = Checkbox(
+                        consent = AppPickCheckbox(
                             "Allow sending transcript excerpts to Groq",
                             id="wizard-groq-consent",
                         )
@@ -353,16 +353,16 @@ class WizardScreen(Screen):
                             classes="step-description",
                         )
                         with RadioSet(id="wizard-viz-llm-radio"):
-                            yield RadioButton(
+                            yield ChoiceRadioButton(
                                 "Llama 3.2 1B — recommended (~1 GB)",
                                 value=True,
                                 id="radio-viz-1b",
                             )
-                            yield RadioButton(
+                            yield ChoiceRadioButton(
                                 "Llama 3.2 3B — best quality (~2 GB)",
                                 id="radio-viz-3b",
                             )
-                            yield RadioButton(
+                            yield ChoiceRadioButton(
                                 "SmolLM2 360M — lightest (~0.3 GB)",
                                 id="radio-viz-smol",
                             )
@@ -453,7 +453,7 @@ class WizardScreen(Screen):
         )
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
-        if isinstance(event.checkbox, AppPickCheckbox):
+        if (event.checkbox.id or "").startswith("wizard-app-"):
             self._update_summary()
             count = sum(
                 self.query_one(f"#{widget_id}", Checkbox).value

@@ -44,9 +44,6 @@ class StatusPanel(Static):
         width: 100%;
     }
 
-    StatusPanel.-loading {
-        opacity: 0.75;
-    }
     """
 
     _LABEL_WIDTH = 14
