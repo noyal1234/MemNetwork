@@ -81,7 +81,7 @@ async def test_review_detail_approve_from_modal(tui_project: Path, size) -> None
             conn.close()
 
 
-@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+@pytest.mark.parametrize("size", [(60, 20), (80, 24), (120, 40)])
 async def test_detail_layout_and_archive_round_trip(tui_project: Path, size) -> None:
     node_id = "01J7DETAIL0000000000004"
     _seed_pending_review_item(tui_project, node_id)
@@ -120,7 +120,7 @@ async def test_detail_layout_and_archive_round_trip(tui_project: Path, size) -> 
             assert "session [demo]" in str(modal.query_one("#review-source").render())
             content = modal.query_one("#review-content").region
             source = modal.query_one("#review-provenance").region
-            if size[0] == 80:
+            if size[0] < 100:
                 assert content.bottom <= source.y
             else:
                 assert content.right <= source.x

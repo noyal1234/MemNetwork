@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 
-from brainkm.adapters.cursor_clean import distillable_round, is_distill_noise
+from brainkm.adapters.capture_claims import parse_claim
+from brainkm.adapters.cursor_clean import clean_cursor_text, is_distill_noise
 from brainkm.models.distill import DistilledNeuron, TranscriptRound
-from brainkm.services.quality import INTERROGATIVE_LEAD
+from brainkm.services.quality import INTERROGATIVE_LEAD, is_transient
 
 DECISION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:decided|decision|chose|choose|going with|we'll use)\b", re.I), "decision"),
+    (re.compile(r"\b(?:switched|migrated) from\b", re.I), "decision"),
     (re.compile(r"\b(?:instead of|rather than)\b", re.I), "decision"),
 )
 
@@ -81,37 +83,45 @@ def distill_round(
     chunk_ids: list[str],
     max_neurons: int = 3,
 ) -> list[DistilledNeuron]:
-    cleaned = distillable_round(round_)
-    if cleaned is None:
-        return []
-    text = cleaned.combined_text
-    sentences = [part.strip() for part in SENTENCE_SPLIT.split(text) if part.strip()]
     candidates: list[DistilledNeuron] = []
+    for index, message in enumerate(round_.messages):
+        if message.role.lower() not in {"user", "assistant", "unknown"}:
+            continue
+        # Keep speaker boundaries even when the previous turn lacks punctuation.
+        # Some fallback adapters supply a single source for the entire round.
+        sources = [chunk_ids[index]] if len(chunk_ids) == len(round_.messages) else list(chunk_ids)
+        text = clean_cursor_text(message.text)
+        for part in SENTENCE_SPLIT.split(text):
+            sentence = _strip_role_prefix(part.strip())
+            if len(sentence) < 20:
+                continue
+            if is_distill_noise(sentence):
+                continue
+            if sentence.lower().startswith("[tool_use:"):
+                continue
+            if is_transient(sentence):
+                continue
+            claim = parse_claim(sentence)
+            subtype = claim.subtype if claim else _classify_sentence(sentence)
+            if not claim and subtype == "fact" and len(sentence) < 40:
+                continue
+            if sentence.rstrip().endswith("?") or INTERROGATIVE_LEAD.match(sentence):
+                continue
 
-    for sentence in sentences:
-        sentence = _strip_role_prefix(sentence)
-        if len(sentence) < 20:
-            continue
-        if is_distill_noise(sentence):
-            continue
-        if sentence.lower().startswith("[tool_use:"):
-            continue
-        subtype = _classify_sentence(sentence)
-        if subtype == "fact" and len(sentence) < 40:
-            continue
-        if sentence.rstrip().endswith("?") or INTERROGATIVE_LEAD.match(sentence):
-            continue
-
-        neuron = DistilledNeuron(
-            subtype=subtype,
-            title=_title_from_sentence(sentence),
-            body=sentence[:400],
-            tags=_tags_from_text(sentence),
-            chunk_ids=list(chunk_ids),
-            confidence=0.55,
-        )
-        if neuron.is_atomic():
-            candidates.append(neuron)
+            title = _title_from_sentence(sentence)
+            if claim and claim.previous:
+                # The first eight words of a transition can end at the old value.
+                title = f"{claim.value} for {claim.scope}"[:80]
+            neuron = DistilledNeuron(
+                subtype=subtype,
+                title=title,
+                body=sentence,
+                tags=_tags_from_text(sentence),
+                chunk_ids=sources,
+                confidence=0.55,
+            )
+            if neuron.is_atomic():
+                candidates.append(neuron)
 
     # Prefer higher-signal subtypes first.
     priority = {"decision": 0, "rule": 1, "error": 2, "fact": 3}

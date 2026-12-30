@@ -82,6 +82,7 @@ class ActionsScreen(Screen):
         yield Footer()
 
     def on_resize(self, event: events.Resize) -> None:
+        self.set_class(event.size.width < 70, "narrow-toolbar")
         self.set_class(event.size.width < 100 or event.size.height < 32, "compact-actions")
         if self.focused:
             self.call_after_refresh(self.focused.scroll_visible, animate=False)

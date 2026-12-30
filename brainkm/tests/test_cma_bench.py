@@ -113,3 +113,41 @@ def test_longmemeval_loader_and_stratify(tmp_path: Path) -> None:
     # Dual-grain default mode label
     r5 = next(c for c in result.cases if c.name == "aggregate/recall_at_5")
     assert "fts-blob" in r5.detail
+
+
+def test_cma_enforces_configured_noise_ceiling(tmp_path: Path) -> None:
+    path = Path(__file__).parents[1] / "brainkm/bench/fixtures/cma_v3.json"
+    data = json.loads(path.read_text())
+    data["floors"]["pack_noise_max"] = 0.0
+    fixture = tmp_path / "strict.json"
+    fixture.write_text(json.dumps(data))
+    result = run_cma_suite(fixture_path=fixture)
+    noise = next(c for c in result.cases if c.name == "aggregate/pack_noise")
+    assert not noise.passed
+
+
+def test_full_session_replay_keeps_tail_and_labels_protocol(tmp_path):
+    path = tmp_path / "late.json"
+    session = [
+        {"role": "assistant", "content": "intro " * 800},
+        {"role": "user", "content": "I bought an ultramarine kayak."},
+    ]
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "question_id": "late",
+                    "question_type": "single-session-user",
+                    "question": "Where is my ultramarine kayak?",
+                    "answer_session_ids": ["s"],
+                    "haystack_session_ids": ["s"],
+                    "haystack_sessions": [session],
+                }
+            ]
+        )
+    )
+    assert len(load_longmemeval_questions(path)[0]["haystack"][0]["content"]) == 4000
+    full = load_longmemeval_questions(path, full_sessions=True)
+    assert full[0]["haystack"][0]["content"].endswith("ultramarine kayak.")
+    result = run_longmemeval_suite(dataset=path, full_sessions=True)
+    assert any("mode=fts-blob-full" in case.detail for case in result.cases)

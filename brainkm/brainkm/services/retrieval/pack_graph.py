@@ -9,10 +9,13 @@ from brainkm.models.brain_config import BrainConfig
 from brainkm.models.schemas import NeuronResult
 from brainkm.services.budget import (
     BudgetLine,
+    line_tokens,
 )
+from brainkm.services.outbound import filter_outbound_text
 from brainkm.services.retrieval.pack_render import _to_budget_line, _to_neuron_result
 from brainkm.services.retrieval.seeds import extract_seed_candidates, path_stem_tokens
 from brainkm.services.search import (
+    TraversalResult,
     count_token_overlap,
     fts_search_nodes,
     query_tokens,
@@ -265,3 +268,43 @@ def _collect_graph_neighborhood(
         )
         results.append(_to_neuron_result(row, score=score))
     return lines, results
+
+
+def indexed_symbol_match(
+    recall: TraversalResult, requested: tuple[str, ...]
+) -> tuple[list[BudgetLine], list[NeuronResult]]:
+    """Return one active symbol from direct evidence without assuming a full graph."""
+    # An indexed symbol can answer a location question even before a
+    # complete graph import. Never infer a call tree or emit raw AST data.
+    for node in recall.nodes:
+        if node.kind != "code" or node.subtype not in requested:
+            continue
+        if node.node_id not in recall.fts_bm25_by_id and not (
+            node.via in recall.fts_bm25_by_id
+            and node.relationship in {"about_symbol", "relates_to", "defines"}
+        ):
+            continue
+        safe = filter_outbound_text(node.title, node.path, require_noise_gate=False)
+        if safe is None:
+            continue
+        path = safe.content or ""
+        line = BudgetLine(
+            node.node_id,
+            node.kind,
+            node.subtype,
+            safe.title,
+            path,
+            line_tokens(safe.title, path),
+            1,
+            node.score,
+        )
+        result = NeuronResult(
+            node_id=node.node_id,
+            kind=node.kind,
+            subtype=node.subtype,
+            title=safe.title,
+            path=path,
+            score=node.score,
+        )
+        return [line], [result]
+    return [], []

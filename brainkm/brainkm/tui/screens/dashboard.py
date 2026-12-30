@@ -169,6 +169,9 @@ class DashboardScreen(Screen):
         yield Footer()
 
     def on_resize(self, event: events.Resize) -> None:
+        narrow = event.size.width < 70
+        self.set_class(narrow, "narrow-toolbar")
+        self.query_one("#nav-dashboard", Button).label = "D Home" if narrow else "D Dashboard"
         self.set_class(event.size.width < 100 or event.size.height < 32, "compact-dashboard")
         self._summary()
         table = self.query_one("#review-table", ReviewTable).table

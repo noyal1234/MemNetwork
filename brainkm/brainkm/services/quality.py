@@ -37,6 +37,23 @@ INTERROGATIVE_LEAD = re.compile(
 )
 
 
+# Apply the same durability gate to extracted text from every adapter.
+_TRANSIENT = re.compile(
+    r"^(?:maybe|perhaps|proposal|hypothesis|suggestion|tentative(?:ly)?|unconfirmed)\b"
+    r"|^(?:i|we) (?:think|assume|suspect|guess|suppose|might|could|propose|suggest)\b"
+    r"|^(?:we|i|the team) (?:have not|has not|haven['’]t|hasn['’]t) "
+    r"(?:yet )?(?:decided|chosen)\b"
+    r"|^(?:i am|i['’]m|we are|we['’]re) (?:checking|looking|running|debugging|trying|testing)\b"
+    r"|\b(?:for (?:this|the current) (?:test|run|session|experiment|debugging session) only"
+    r"|just for (?:now|this run)|temporarily (?:disable|skip|bypass))\b",
+    re.I,
+)
+
+
+def is_transient(text: str) -> bool:
+    return bool(_TRANSIENT.search(text.strip()))
+
+
 def normalize_fingerprint(title: str, body: str) -> str:
     """Stable fingerprint for capture-time dedup."""
     text = re.sub(r"\s+", " ", f"{title.strip().lower()}\n{body.strip().lower()}").strip()
@@ -50,6 +67,8 @@ def passes_quality_gate(item: DistilledNeuron) -> bool:
         return False
     if len(body) < MIN_BODY_LEN:
         return False
+    if is_transient(body) or is_transient(title) or body.endswith("?"):
+        return False
     if BOILERPLATE.match(title):
         return False
     if BOILERPLATE_LEAD.match(title) or BOILERPLATE_LEAD.match(body):
@@ -58,11 +77,7 @@ def passes_quality_gate(item: DistilledNeuron) -> bool:
         return False
     if TRANSCRIPT_CHROME.search(title) or TRANSCRIPT_CHROME.search(body):
         return False
-    if INTERROGATIVE_LEAD.match(title) or (
-        title.rstrip().endswith("?") and INTERROGATIVE_LEAD.match(body[:80])
-    ):
-        return False
-    if body.rstrip().endswith("?") and INTERROGATIVE_LEAD.match(body):
+    if INTERROGATIVE_LEAD.match(title) or INTERROGATIVE_LEAD.match(body):
         return False
     # Use noise heuristics for chrome/boilerplate, but skip the length check (already handled).
     if len(title) >= 20 and is_distill_noise(title):

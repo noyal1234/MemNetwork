@@ -250,3 +250,21 @@ def clear_file_seeds(conn: sqlite3.Connection, session_id: str | None) -> None:
         "DELETE FROM session_activity WHERE session_id = ? AND kind = 'file_seed'",
         (session_id,),
     )
+
+
+def claim_pre_tool_pack(conn: sqlite3.Connection, session_id: str, text: str) -> bool:
+    """Atomically suppress consecutive identical deliveries for two minutes."""
+    import hashlib
+
+    key = "prepack-" + hashlib.sha256(session_id.encode()).hexdigest()
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    cursor = conn.execute(
+        """INSERT INTO session_activity(id, session_id, kind, source, created_at)
+           VALUES (?, ?, 'pre_tool_pack', ?, ?)
+           ON CONFLICT(id) DO UPDATE SET source=excluded.source, created_at=excluded.created_at
+           WHERE session_activity.source != excluded.source
+              OR julianday(excluded.created_at) - julianday(session_activity.created_at)
+                 >= 120.0 / 86400""",
+        (key, session_id, digest, utc_now_iso()),
+    )
+    return cursor.rowcount == 1

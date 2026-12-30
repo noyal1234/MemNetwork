@@ -142,9 +142,12 @@ def dedup_budget_lines(
     *,
     threshold: float = 0.55,
     use_embeddings: bool = False,
+    prefer_score: bool = False,
 ) -> list[BudgetLine]:
-    """Drop near-duplicate budget lines, keeping higher-priority (lower priority int) first."""
-    ordered = sorted(lines, key=lambda line: (line.priority, -line.tokens))
+    """Keep the best scored duplicate for ranked packs, otherwise prefer subtype priority."""
+    ordered = sorted(
+        lines, key=lambda line: (-line.score if prefer_score else 0, line.priority, -line.tokens)
+    )
     kept: list[BudgetLine] = []
     kept_shingles: list[set[str]] = []
     kept_vecs: list[list[float]] = []

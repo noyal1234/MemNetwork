@@ -13,6 +13,7 @@ from brainkm.models.brain_config import GraphConfig, RecallConfig, SemanticConfi
 from brainkm.models.schemas import ImpactSummary
 from brainkm.services.abstention import should_abstain_for_query
 from brainkm.services.intent import route_query
+from brainkm.services.retrieval import dialogue
 from brainkm.services.retrieval.activation import EXPAND_RELATIONSHIPS as EXPAND_RELATIONSHIPS
 from brainkm.services.retrieval.activation import FLOW_RELATIONSHIPS as FLOW_RELATIONSHIPS
 from brainkm.services.retrieval.activation import _ActivationMeta
@@ -29,6 +30,7 @@ from brainkm.services.retrieval.lexical import (
 from brainkm.services.retrieval.lexical import fts_search_nodes as fts_search_nodes
 from brainkm.services.retrieval.lexical import query_tokens as query_tokens
 from brainkm.services.retrieval.lexical import sanitize_fts_query as sanitize_fts_query
+from brainkm.services.retrieval.relevance import QueryEvidence
 from brainkm.services.retrieval.replacements import replacement_ids
 from brainkm.services.semantic import reciprocal_rank_fusion, vector_search_nodes
 
@@ -157,6 +159,8 @@ def rank_activated_nodes(
     recall: RecallConfig | None = None,
     direct_match_ids: frozenset[str] | None = None,
     identifiers: frozenset[str] = frozenset(),
+    opening: bool = False,
+    query: str = "",
 ) -> list[RankedNode]:
     """Score activated nodes.
 
@@ -188,6 +192,7 @@ def rank_activated_nodes(
         is not None
     )
 
+    evidence = QueryEvidence.parse(query)
     ranked: list[RankedNode] = []
     for (
         node_id,
@@ -219,6 +224,14 @@ def rank_activated_nodes(
             # FTS tokenizes punctuation. Prefer an exact symbol over its component words.
             if identifiers and not identifiers.isdisjoint(query_tokens(f"{title} {content or ''}")):
                 multiplier *= 1.25
+        multiplier *= evidence.factor(
+            kind,
+            subtype,
+            title,
+            (content or "")[: dialogue.OPENING_CHARS] if opening else content or "",
+            direct=bool(direct_match_ids and node_id in direct_match_ids),
+            linked=info.depth <= 1 and info.relationship != "co_activated",
+        )
         score = info.activation * float(confidence) * multiplier
         score *= _decay_multiplier(
             updated_at,
@@ -298,6 +311,31 @@ def hybrid_seed(
     return fused
 
 
+def _conversation_match(
+    conn: sqlite3.Connection, query: str, hits: list[tuple[str, float]], config: RecallConfig
+) -> bool:
+    """Require a matching user turn in a context-only archive."""
+    if (
+        not hits
+        or not dialogue.personal(query)
+        or config.abstain_mode != "percentile"
+        or abs(hits[0][1]) < max(config.min_recall_score or 0, config.min_bm25_strength or 0)
+    ):
+        return False
+    if conn.execute(
+        "SELECT 1 FROM nodes WHERE valid_until IS NULL "
+        "AND (kind != 'memory' OR subtype IS NOT 'context') LIMIT 1"
+    ).fetchone():
+        return False
+    terms = dialogue.subject(query)
+    ids = [key for key, _ in hits[:5]]
+    placeholders = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"SELECT content FROM nodes WHERE valid_until IS NULL AND id IN ({placeholders})", ids
+    )
+    return any(row[0] and terms & dialogue.user_terms(row[0]) for row in rows)
+
+
 def recall_with_bfs(
     conn: sqlite3.Connection,
     query: str,
@@ -306,6 +344,7 @@ def recall_with_bfs(
     recall: RecallConfig | None = None,
     semantic: SemanticConfig | None = None,
     fts_limit: int = 20,
+    opening: bool = False,
     project_dir: Path | None = None,
     extra_seed_ids: list[str] | None = None,
 ) -> TraversalResult:
@@ -320,10 +359,12 @@ def recall_with_bfs(
     routing = route_query(query)
 
     # Theme-leak / personal prompts: abstain even when keywords collide with neurons.
+    off_topic = False
     if recall_cfg.abstain_on_low_confidence:
         from brainkm.services.intent import is_off_domain_query
 
-        if is_off_domain_query(query):
+        off_topic = is_off_domain_query(query)
+        if off_topic and not dialogue.personal(query):
             return TraversalResult(
                 nodes=[],
                 hops_explored=0,
@@ -337,8 +378,12 @@ def recall_with_bfs(
         conn,
         query,
         limit=fts_limit,
+        opening=opening,
         exclude_kinds=_RECALL_SEED_EXCLUDE_KINDS,
     )
+    # Search explicit hyphenated subjects independently of time and task words.
+    # Keep BM25 confidence tied to the original search.
+    related = dialogue.related_subjects(query)
     fts_bm25_by_id = {node_id: score for node_id, score in fts_only}
 
     seeds = hybrid_seed(
@@ -349,6 +394,22 @@ def recall_with_bfs(
         prefer_vector=routing.prefer_vector or semantic_cfg.enabled,
         fts_hits=fts_only,
     )
+
+    if related and fts_only and dialogue.personal(query):
+        extra = fts_search_nodes(
+            conn, " ".join(sorted(related)), limit=5, exclude_kinds=_RECALL_SEED_EXCLUDE_KINDS
+        )
+        ids = [k for k, _ in extra if k not in fts_bm25_by_id]
+        if ids:
+            placeholders = ",".join("?" for _ in ids)
+            rows = conn.execute(
+                f"SELECT id,content FROM nodes WHERE valid_until IS NULL AND kind='memory' "
+                f"AND subtype='context' AND id IN ({placeholders})",
+                ids,
+            )
+            for key, content in rows:
+                if content and related & dialogue.user_terms(content):
+                    seeds.append((key, abs(fts_only[0][1])))
 
     # Path / hook seeds (file-centric neighborhood).
     path_seeds: list[str] = []
@@ -372,22 +433,25 @@ def recall_with_bfs(
     if not seed_scores:
         seed_scores = [s for _, s in seeds]
 
-    if path_seeds:
+    if path_seeds and not off_topic:
         # File-centric seeding is an explicit signal; do not abstain solely on weak BM25.
         pass
-    elif should_abstain_for_query(
+    elif off_topic or should_abstain_for_query(
         conn,
         seed_scores,
         recall_cfg,
         project_dir=project_dir,
     ):
-        return TraversalResult(
-            nodes=[],
-            hops_explored=0,
-            abstained=True,
-            intent=routing.intent.value,
-            fts_bm25_by_id=fts_bm25_by_id,
-        )
+        # Only conversation archives can answer personal questions outside
+        # project scope. Never relax absolute or user-configured strength floors.
+        if not _conversation_match(conn, query, fts_only, recall_cfg):
+            return TraversalResult(
+                nodes=[],
+                hops_explored=0,
+                abstained=True,
+                intent=routing.intent.value,
+                fts_bm25_by_id=fts_bm25_by_id,
+            )
 
     if not seeds:
         return TraversalResult(
@@ -429,8 +493,10 @@ def recall_with_bfs(
         conn,
         activations,
         boost_subtypes=routing.boost_subtypes,
+        opening=opening,
         recall=recall_cfg,
         direct_match_ids=frozenset(fts_bm25_by_id),
+        query=query,
         identifiers=frozenset(t for t in query_tokens(query) if "_" in t),
     )
 
@@ -446,12 +512,32 @@ def recall_with_bfs(
             reverse=True,
         )
 
+    # Let a user-stated subject survive the per-kind cap even when generic
+    # recommendation terms dominate the initial ranking.
+    anchors = dialogue.advice_subjects(query)
+    if anchors and ranked and all(n.subtype == "context" for n in ranked):
+        ranked.sort(
+            key=lambda n: bool(anchors & dialogue.user_terms(n.content or "")), reverse=True
+        )
     ranked = diversify_ranked(
         ranked,
         max_per_session=recall_cfg.max_per_session,
         max_per_kind=dict(recall_cfg.max_per_kind),
     )
 
+    if (
+        ranked
+        and recall_cfg.abstain_on_low_confidence
+        and not path_seeds
+        and dialogue.unsupported_request(query, ranked)
+    ):
+        return TraversalResult(
+            nodes=[],
+            hops_explored=hops,
+            abstained=True,
+            intent=routing.intent.value,
+            fts_bm25_by_id=fts_bm25_by_id,
+        )
     return TraversalResult(
         nodes=ranked,
         hops_explored=hops,

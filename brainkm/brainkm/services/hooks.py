@@ -22,8 +22,12 @@ from brainkm.services.handover import parse_precompact_hook_payload
 from brainkm.services.learning import persist_neuron_hits, process_post_tool
 from brainkm.services.mcp_results import filter_active_memory_ids
 from brainkm.services.memory import new_ulid
-from brainkm.services.routing import is_source_lookup, needs_memory_hint
-from brainkm.services.session_activity import flush_use_counts, record_neuron_activity
+from brainkm.services.routing import is_source_lookup, needs_memory_hint, suggested_tool
+from brainkm.services.session_activity import (
+    claim_pre_tool_pack,
+    flush_use_counts,
+    record_neuron_activity,
+)
 from brainkm.services.snapshot import (
     _TOOL_SEARCH_SELECT,
     build_frozen_snapshot,
@@ -845,7 +849,8 @@ def run_pre_tool_use(
     # A path makes a useful edit seed, but a file read alone is no reason
     # to retrieve memories or spend the session's limited reminder budget.
     inputs = _tool_input_from_payload(data)
-    hint = needs_memory_hint(str(inputs.get("description") or inputs.get("query") or ""))
+    intent_text = str(inputs.get("description") or inputs.get("query") or "")
+    hint = needs_memory_hint(intent_text)
     if nudge_matched and not hint:
         nudge_matched = False
     if pack_matched and _pattern_matches_tool("run_terminal", tool_name) and not hint:
@@ -869,6 +874,14 @@ def run_pre_tool_use(
             from brainkm.services.context_pack import compile_pre_tool_pack
 
             pack = compile_pre_tool_pack(conn, data, config=cfg, project_dir=project_dir)
+            if (
+                pack is not None
+                and session_id
+                and cfg.compression.session_dedup
+                and not claim_pre_tool_pack(conn, session_id, pack.pack_text)
+            ):
+                pack = None
+                nudge_matched = False
             if pack is not None:
                 # pack.neurons is empty unless include_structured=true; use the
                 # truncation id list (same as MCP context_pack) filtered to
@@ -884,7 +897,9 @@ def run_pre_tool_use(
                     cap=cfg.learning.session_window_size,
                 )
         if pack is None and nudge_matched:
-            nudge = _maybe_routing_nudge(conn, session_id, cfg, client=client)
+            nudge = _maybe_routing_nudge(
+                conn, session_id, cfg, client=client, route=suggested_tool(intent_text)
+            )
         conn.commit()
     finally:
         conn.close()
@@ -1099,6 +1114,7 @@ def _maybe_routing_nudge(
     cfg: BrainConfig,
     *,
     client: str | None = None,
+    route: str = "recall",
 ) -> str | None:
     """Reminder to use brainkm MCP tools.
 
@@ -1153,6 +1169,22 @@ def _maybe_routing_nudge(
     if not drift_calls and kind != "claude":
         return None
 
+    # UserPromptSubmit and PreToolUse can describe the same unresolved need.
+    # Require fresh activity before repeating that route across hook processes.
+    previous = conn.execute(
+        """SELECT max(rowid) FROM session_activity
+           WHERE session_id=? AND kind='routing_nudge' AND tool_name=?""",
+        (session_id, route),
+    ).fetchone()[0]
+    if previous is not None:
+        calls = conn.execute(
+            """SELECT count(*) FROM session_activity
+               WHERE session_id=? AND kind='tool_use' AND rowid>?""",
+            (session_id, previous),
+        ).fetchone()[0]
+        if calls < cfg.injection.routing_nudge_rearm_after_calls:
+            return None
+
     nudge_count = conn.execute(
         "SELECT COUNT(*) AS c FROM session_activity "
         "WHERE session_id = ? AND kind = 'routing_nudge'",
@@ -1163,9 +1195,9 @@ def _maybe_routing_nudge(
     conn.execute(
         """
         INSERT INTO session_activity (id, session_id, kind, node_id, tool_name, source, created_at)
-        VALUES (?, ?, 'routing_nudge', NULL, NULL, 'hook', ?)
+        VALUES (?, ?, 'routing_nudge', NULL, ?, 'hook', ?)
         """,
-        (new_ulid(), session_id, utc_now_iso()),
+        (new_ulid(), session_id, route, utc_now_iso()),
     )
     # Drift and never-loaded are different states. Claiming "tools not loaded"
     # at an agent that already called them is checkably false, and a nudge the
@@ -1173,12 +1205,11 @@ def _maybe_routing_nudge(
     if drift_calls:
         return (
             f"{drift_calls} tool calls since your last brainkm call — tools are already "
-            "loaded. If this stretch involved decisions, blast-radius, multi-file context, "
-            "or a single file's history, use recall/traverse/context_pack/trace_changes "
-            f'instead of re-deriving. session_id="{session_id}"'
+            f'loaded. If still unresolved, use {route} once with session_id="{session_id}".'
         )
     return (
-        f'For unresolved history or impact, load once via ToolSearch "{_TOOL_SEARCH_SELECT}" '
+        f"If still unresolved, use {route} once. "
+        f'If needed, load via ToolSearch "{_TOOL_SEARCH_SELECT}" '
         f'and pass session_id="{session_id}". Skip for direct source checks.'
     )
 
@@ -1225,7 +1256,9 @@ def run_user_prompt_submit(
     try:
         nudge = None
         if should_nudge:
-            nudge = _maybe_routing_nudge(conn, session_id, cfg, client=client)
+            nudge = _maybe_routing_nudge(
+                conn, session_id, cfg, client=client, route=suggested_tool(prompt)
+            )
             conn.commit()
 
         if not cfg.capture.auto_observe:

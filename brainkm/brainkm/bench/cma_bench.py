@@ -147,6 +147,7 @@ def run_cma_suite(
     pack_noises: list[float] = []
     recall_ms: list[float] = []
     pack_ms: list[float] = []
+    first_hits: list[bool] = []
     brain_hits: list[bool] = []
     bm25_hits: list[bool] = []
     title_hits: list[bool] = []
@@ -249,6 +250,8 @@ def run_cma_suite(
                 if ability == "knowledge_update" and forbidden:
                     top = ids[0] if ids else None
                     hit = hit and top != forbidden
+                if expected:
+                    first_hits.append(hit and ids[0] in expected)
                 if prefer and hit:
                     # Soft preference: prefer later-session fact in top-3 when listed.
                     if not _gold_hit(ids, prefer, min(3, k)):
@@ -318,6 +321,19 @@ def run_cma_suite(
                 )
             )
 
+        if first_hits or "precision_at_1" in floors:
+            floor_first = float(floors.get("precision_at_1", 0))
+            first = statistics.mean(first_hits) if first_hits else 0.0
+            cases.append(
+                BenchCaseResult(
+                    name="aggregate/precision_at_1",
+                    passed=bool(first_hits) and first >= floor_first,
+                    detail=(
+                        f"{first:.3f} ({sum(first_hits)}/{len(first_hits)}, "
+                        f"floor>={floor_first:.2f})"
+                    ),
+                )
+            )
         micro_vals = [p for vals in ability_pass.values() for p in vals]
         micro = (sum(1 for p in micro_vals if p) / len(micro_vals)) if micro_vals else 1.0
         hard_micro = sum(1 for p in hard_pass if p) / len(hard_pass) if hard_pass else 1.0
@@ -331,6 +347,7 @@ def run_cma_suite(
         floor_hard = float(floors.get("hard_micro_avg", 0.55))
         floor_pack = float(floors.get("mean_pack_tokens_max", 1500))
         floor_budget = float(floors.get("recall_at_budget", 0.80))
+        noise_max = float(floors.get("pack_noise_max", 1.0))
         floor_r = float(floors.get("recall_p95_ms", 800))
         floor_p = float(floors.get("pack_p95_ms", 1200))
         floor_lift = float(floors.get("baseline_lift_min", 0.0))
@@ -383,8 +400,8 @@ def run_cma_suite(
         cases.append(
             BenchCaseResult(
                 name="aggregate/pack_noise",
-                passed=True,  # report-only honesty companion
-                detail=f"{mean_noise:.3f} (n={len(pack_noises)})",
+                passed=mean_noise <= noise_max,
+                detail=f"{mean_noise:.3f} (max<={noise_max:.2f}, n={len(pack_noises)})",
             )
         )
         cases.append(
@@ -461,12 +478,15 @@ def run_cma_suite(
 def format_cma_summary(result: BenchSuiteResult) -> str:
     """Compact CMA headline for CLI / dated scorecards."""
     by_ability: dict[str, str] = {}
+    first = "n/a"
     micro = hard = mean_pack = r_budget = pack_noise = ""
     recall_p95 = pack_p95 = bm25 = title = hard_lift = fixture = ""
     for case in result.cases:
         if case.name.startswith("ability/"):
             parts = case.detail.split()
             by_ability[case.name.removeprefix("ability/")] = parts[0] if parts else "?"
+        elif case.name == "aggregate/precision_at_1":
+            first = case.detail
         elif case.name == "aggregate/ability_micro_avg":
             micro = case.detail
         elif case.name == "aggregate/hard_micro_avg":
@@ -493,7 +513,7 @@ def format_cma_summary(result: BenchSuiteResult) -> str:
     ability_bits = " ".join(f"{k}={v}" for k, v in sorted(by_ability.items()))
     lines = [
         f"CMA {result.passed}/{result.total} fixture={fixture}",
-        f"  recall@budget={r_budget} pack_noise={pack_noise}",
+        f"  precision@1={first} recall@budget={r_budget} pack_noise={pack_noise}",
         f"  micro={micro} hard={hard}  # regression gate",
         f"  pack={mean_pack} recall_p95={recall_p95} pack_p95={pack_p95}",
         f"  baselines: {bm25} | {title}",

@@ -165,6 +165,27 @@ Manual fallbacks when hooks are unavailable: `brainkm handover`, `brainkm captur
 
 ---
 
+### Automatic capture and corrections
+
+Offline rules process each speaker separately. They skip tool and system messages,
+questions, tentative suggestions, temporary debugging instructions and overlong
+sentences. Exact repeats of active captures add source links. Replaying an archived
+capture leaves it archived. The per-session limit applies across checkpoints.
+Pending review items stay out of new episode summaries.
+
+A user can explicitly change an earlier choice. For example, “We chose Redis for
+invoice caching” followed by “We switched from Redis to Valkey for invoice caching”
+creates a `supersedes` link. The same applies to named numeric settings such as
+“The checkout timeout is 15 seconds” followed by “We changed the checkout timeout
+from 15 seconds to 30 seconds.”
+
+Automatic replacement requires two verbatim user statements captured by offline
+rules, one matching active claim, the same scope and an explicit prior value.
+It preserves history and retires generated summaries that reference the old claim.
+Pinned, approved or pending choices are protected. Ambiguous statements can coexist
+as separate memories. Use `remember action=correct` to resolve them.
+Observation expiry applies only to unpinned raw `auto_observe` records.
+
 ## Navigate code structure
 
 | Feature | Benefit |

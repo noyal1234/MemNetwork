@@ -8,7 +8,7 @@ from brainkm.logging_config import get_logger
 
 logger = get_logger("db.integrity")
 
-FTS_TABLES = ("nodes_fts", "session_fts")
+FTS_TABLES = ("nodes_fts", "session_fts", "openings_fts")
 
 
 class FtsIntegrityError(RuntimeError):

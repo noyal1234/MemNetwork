@@ -434,12 +434,95 @@ def test_pack_filters_generic_term_collisions_but_keeps_related_policies(brain_d
             insert_node(conn, node_id=key, title=title, content=content)
         conn.commit()
         pack = compile_context_pack(
-            conn, "current default for JWT access token lifetime and refresh rotation",
-            config=BrainConfig(), project_dir=brain_db.parent.parent, include_structured=True,
+            conn,
+            "current default for JWT access token lifetime and refresh rotation",
+            config=BrainConfig(),
+            project_dir=brain_db.parent.parent,
+            include_structured=True,
         )
         assert set(pack.truncation.included_ids) == {"access", "refresh"}
         assert {node.node_id for node in pack.neurons} == {"access", "refresh"}
         assert "Editor preferences" not in pack.pack_text
         assert "Context size ceiling" not in pack.pack_text
+    finally:
+        conn.close()
+
+
+def test_named_steps_surface_without_generic_tool_chains(brain_db) -> None:
+    conn = connect(brain_db)
+    try:
+        for key, title, body in [
+            ("rotate", "Rotate signing credentials", "1. Update the signer\n2. Verify active keys"),
+            ("other", "Refresh dependency index", "1. Run sync\n2. Check freshness"),
+            ("tools", "Read → Write", "Read → Write → Shell"),
+        ]:
+            insert_node(
+                conn,
+                node_id=key,
+                kind="procedure",
+                subtype="tool_chain",
+                title=title,
+                content=body,
+            )
+        conn.commit()
+        for query in ("steps to rotate signing credentials", "procedure for signing credentials"):
+            pack = compile_context_pack(
+                conn,
+                query,
+                config=BrainConfig(),
+                project_dir=brain_db.parent.parent,
+            )
+            assert pack.truncation.included_ids == ["rotate"]
+    finally:
+        conn.close()
+
+
+def test_specific_policy_title_outweighs_pairs_of_generic_terms(brain_db) -> None:
+    conn = connect(brain_db)
+    try:
+        for key, title, body in [
+            ("quota", "Outbound queue retry budget", "Retry failed sends at most three times."),
+            ("storage", "SQLite usage", "Reserve a disk budget for queue storage."),
+            ("proxy", "HTTP proxy", "Retry outbound network probes after a timeout."),
+        ]:
+            insert_node(conn, node_id=key, title=title, content=body)
+        conn.commit()
+        pack = compile_context_pack(
+            conn,
+            "outbound queue retry budget",
+            config=BrainConfig(),
+            project_dir=brain_db.parent.parent,
+        )
+        assert pack.truncation.included_ids == ["quota"]
+    finally:
+        conn.close()
+
+
+def test_multi_topic_pack_keeps_individual_named_matches(brain_db) -> None:
+    from brainkm.bench.retrieval_bench import load_package_retrieval_fixture
+
+    fixture = load_package_retrieval_fixture()
+    conn = connect(brain_db)
+    try:
+        for node in fixture.corpus:
+            insert_node(
+                conn,
+                node_id=node.id,
+                kind=node.kind,
+                subtype=node.subtype,
+                title=node.title,
+                content=node.content,
+            )
+        conn.commit()
+        for item in fixture.queries:
+            if item.id not in {"q_multi_graph", "q_multi_hooks", "q_multi_activation"}:
+                continue
+            pack = compile_context_pack(
+                conn,
+                item.query,
+                config=BrainConfig(),
+                project_dir=brain_db.parent.parent,
+            )
+            assert set(item.relevant_ids) <= set(pack.truncation.included_ids), item.id
     finally:
         conn.close()

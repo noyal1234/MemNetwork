@@ -107,11 +107,11 @@
         "type": "regex",
         "patterns": [
           "576",
-          "0\\.71",
+          "0\\.71(?![0-9])",
           "(?i)(boundar|session)"
         ]
       },
-      "headroom_check": "576|0\\.71",
+      "headroom_check": "576|0\\.71(?![0-9])",
       "reference": "Fixed 576-token windows, R@5 0.71, rejected because session boundaries carry the signal."
     },
     {

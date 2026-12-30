@@ -15,13 +15,18 @@ This project uses **brainkm** — a local SQLite project brain at `.brain/brain.
 Use source search for definitions, current defaults, targeted reads, routine tests and
 mechanical edits. Skip memory when the source or recent verified context answers the
 question. For missing history, project conventions, cross-file impact or unfamiliar
-multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
-unless the question or evidence changes.
+multi-file work, choose one relevant tool. You **MUST** verify pack claims in source before editing.
+Repeat a lookup only when the question or evidence changes.
 
-- **MUST call** MCP **`traverse`** for call/import/flow and blast-radius questions ("what calls X?", "what breaks if I change Y?") — pass a symbol or path before editing multi-file code.
-- **MUST call** MCP **`trace_changes`** for "what changed in this file recently and why?" — live git log joined to commit↔session↔decision links.
-- **MUST call** MCP **`context_pack`** for multi-file task context (include a symbol or file path in the query or `seed_refs`), then verify in source before editing.
-- **MUST call** MCP **`recall`** for architectural decisions, rules, and past pivots before proposing architectural changes.
+Use the injected pack first. If it answers the question, skip another memory call.
+For related files, pass up to five paths or symbols together in one `context_pack`
+using `seed_refs`. Request `summary_first=false` for exact wording. On abstention,
+check the relevant source before retrying with new evidence.
+
+- Prefer MCP **`traverse`** for call/import/flow and blast-radius questions ("what calls X?", "what breaks if I change Y?") — pass a symbol or path before editing multi-file code.
+- Prefer MCP **`trace_changes`** for "what changed in this file recently and why?" — live git log joined to commit↔session↔decision links.
+- Prefer MCP **`context_pack`** for multi-file task context (include a symbol or file path in the query or `seed_refs`), then verify in source before editing.
+- Prefer MCP **`recall`** for architectural decisions, rules, and past pivots before proposing architectural changes.
 - Memory accumulates from **hooks** (PreInvocation inject, Stop distill, PostToolUse observations). Call **`remember` only to pin** durable project truth or **correct** a wrong auto-capture.
 - After a `recall` / `context_pack` / `traverse` result **clearly answered** the question (or was **clearly wrong/misleading**), call **`feedback`** with those `node_id`s and `signal=used` or `signal=wrong`. Skip routine packs; `not_used` is a no-op.
 - No native PreCompact: call **`checkpoint`** before long context loss when you need a forced handover distill (or pin with `remember` if no transcript is cached).
@@ -40,7 +45,9 @@ unless the question or evidence changes.
 
 Do **not** treat brainkm as a second project search index. Use Grep/search to **locate**; use Graphify (`traverse` for flow, `context_pack` for task packs) to explain structure. Never skip reading source because a pack abstained or looked incomplete — prefer fewer injected tokens over trusting noise.
 
-If `traverse` / `context_pack` results look empty or wrong, check **`brain_stats`** first — a stale or missing code graph is the usual cause; reads auto-queue a refresh, or run `brainkm graph sync`. Empty `traverse` responses include a `hint`, `resolved_id`, and `impact_summary` when the graph matched but had no neighbors.
+Inspect the returned `hint`, `resolved_id` and `impact_summary` before requesting
+another tool. Use `brain_stats` only to diagnose persistent graph problems.
+Reads auto-queue stale graph refreshes.
 
 ### Diagnose mode (something is broken)
 
@@ -53,27 +60,15 @@ tools answer different questions, and the trigger is the **symptom**, not a deci
 | "X is silent / not firing / stopped working" | **`recall`** (symptom phrasing routes to DEBUG intent) | DEBUG boosts `error` neurons; "why" phrasing alone boosts decisions and buries them |
 | "This worked before — what broke it?" | **`trace_changes`** (path) | Regression bisect against the live commit timeline |
 | "What could reach this failing symbol?" | **`traverse`** (`direction=in`) | Callers/producers of the bad state, not just blast radius |
-| Debugging that spans 3+ files | **`context_pack`** | The 3-file rule applies to diagnosis, not only to editing |
+| Debugging that spans 3+ files | **`context_pack`** | Use one pack if the relevant code is unfamiliar |
 | You just solved a non-obvious failure | **`remember`** (`subtype=error`) | Otherwise the fix survives only as a raw transcript chunk and will not rank for the next person |
 
-## MANDATORY BRAINKM TOOL ROUTING (Antigravity)
+## Antigravity tool names
 
 Dispatch brainkm tools via Antigravity's lazy MCP wrapper: `call_mcp_tool` with server
 `brainkm` and tool name `recall` / `traverse` / `context_pack` / `trace_changes` /
 `brain_stats` / `remember` / `feedback` / `checkpoint`. Do **not** invent names like
 `mcp_brainkm_recall`.
-
-1. Blast-radius / "what calls X" / impact of changing Y: you **MUST** call `traverse`
-   (pass a symbol or path). **Never** rely on text search alone for call/import flow.
-2. "Why did we choose X" / past decisions / pivots: you **MUST** call `recall` unless the
-   PreInvocation ephemeral pack already answers that **exact** question.
-3. Before opening 3+ files for one module/task: you **MUST** call `context_pack` (include
-   a path or symbol), then verify in source.
-4. Git history joins / "what changed in this file and why": you **MUST** call
-   `trace_changes`.
-5. PreInvocation injects a **frozen** snapshot. If it is insufficient for the current
-   question, you **MUST** still call the live tool — the ephemeral message is **not** a
-   substitute for `traverse`, `trace_changes`, or a fresh `recall` / `context_pack`.
 
 Symbol locate ("where is X defined?") still uses Grep / project search first — do **not**
 force `recall` before every search or file read.

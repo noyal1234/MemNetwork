@@ -1,0 +1,2432 @@
+{
+  "baseline": "cffc81c",
+  "cli": "codex-cli 0.180.0-alpha.5.1",
+  "effort": "low",
+  "model": "CLI default (ID not recorded)",
+  "tasks": {
+    "metrics": {
+      "source": "bench/ir_metrics.py",
+      "prompt": "Fix duplicate document handling in recall_at_k and precision_at_k in ir_metrics.py. Use the project convention for repeated IDs and preserve existing behavior for short lists and k<=0.",
+      "pack_query": "Recall and precision top k ranking metrics",
+      "seeded_rule": "Repeated document IDs occupy a ranking position but only their first occurrence can count as a hit. Keep the original observed prefix length for precision."
+    },
+    "lexical": {
+      "source": "services/retrieval/lexical.py",
+      "prompt": "Fix count_token_overlap in lexical.py so repeated query terms cannot inflate the relevance score. Follow our term matching convention. Keep existing long substring behavior.",
+      "pack_query": "Lexical search query token overlap policy",
+      "seeded_rule": "Distinct query terms are counted once, case-insensitively. Empty or whitespace-only terms never contribute. Preserve short-token word boundaries."
+    },
+    "noise": {
+      "source": "bench/ir_metrics.py",
+      "prompt": "Fix pack_noise_rate in ir_metrics.py to follow our project policy for duplicate context pack IDs. Leave the other metrics alone.",
+      "pack_query": "Context pack noise budget measurement",
+      "seeded_rule": "Measure pack noise over distinct document IDs, including each irrelevant ID once. Empty packs keep their current zero score."
+    }
+  },
+  "prompt_suffix": " Edit the supplied source file only. Verify with local Python checks. Do not access the network. Reply in one sentence.\nProject memory (verify against source):\n",
+  "checks": "def check(task,ns):\n if task=='metrics':\n  r=ns['recall_at_k'];q=ns['precision_at_k']\n  return [r(['x','x'],['x'],2)==1, r(['x','x','y'],['x','y'],2)==.5,\n   q(['x','x','y'],['x','y'],2)==.5, q(['a','b','b'],['b'],3)==1/3,\n   q(['a'],['a'],9)==1, r(['x'],['x'],0)==0,q(['x'],['x'],-1)==0,\n   r(['a','b'],['b','b'],2)==1,q([],['x'],2)==0,r(['x'],[],2)==0]\n if task=='noise':\n  f=ns['pack_noise_rate']\n  return [f(a,b)==exp for a,b,exp in [\n   (['a','b','a'],['a'],.5),(['x','b','x','x'],['b'],.5),(['x','x','y','z'],['y'],2/3),\n   ([],['a'],0),([],[],0),(['a'],[],1),(['a','b'],['a','b'],0),\n   (['b','b'],['a'],1),(['x','y'],{'x'},.5),(['x','y','y'],['x','x'],.5)]]\n f=ns['count_token_overlap']\n return [f(a,b)==exp for a,b,exp in [\n  (['red','red'],'red',1),(['Auth','AUTH','auth'],'Auth system',1),\n  (['foo','Bar','bar'],'foo bar',2),(['a'],'cab',0),(['auth'],'authorization',1),\n  (['','   '],'word word',0),(['','foo'],'foo',1),(['sql'],'SQL',1),\n  ([], 'x',0),(['cache','token','cache'],'cache',1)]]\n",
+  "runs": [
+    {
+      "task": "metrics",
+      "arm": "A",
+      "original_checks": 6,
+      "passed": 10,
+      "checks": 10,
+      "pack": 295,
+      "input_tokens": 42865,
+      "cached_input_tokens": 37277,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 392,
+      "reasoning_output_tokens": 0,
+      "uncached": 5588,
+      "command_count": 2,
+      "pack_text": "# Context pack\n\nQuery: Recall and precision top k ranking metrics\n\n> Graph unavailable — FTS-only neighborhood.\n\n## Decisions & facts\n\n- **Hooks: PreCompact** (decision): Project brain decision/fact about hooks: PreCompact. Related keywords: SessionEnd, PreCompact, SessionStart, auto_observe. Used by coding agents via recall and context_pack.\n- **Auth: middleware** (decision): Project brain decision/fact about auth: middleware. Related keywords: JWT, middleware, token TTL, jose. Used by coding agents via recall and context_pack.\n- **Recall and precision top k ranking metrics** (rule): Repeated document IDs occupy a ranking position but only their first occurrence can count as a hit. Keep the original observed prefix length for precision.\n- **Fts: abstention** (rule): Project brain decision/fact about fts: abstention. Related keywords: BM25, overlap filter, abstention, percentile. Used by coding agents via recall and context_pack.\n- **Handover: injection** (rule): Project brain decision/fact about handover: injection. Related keywords: compaction, frozen snapshot, injection, amnesia. Used by coding agents via recall and context_pack.\n- **Mcp: connect** (rule): Project brain decision/fact about mcp: connect. Related keywords: stdio, HTTP serve, connect, doctor. Used by coding agents via recall and context_pack.\n",
+      "patch": "--- a/ir_metrics.py\n+++ b/ir_metrics.py\n@@ -18,7 +18,7 @@\n     if not relevant:\n         return 0.0\n     top = list(ranked_ids)[:k]\n-    hits = sum(1 for doc_id in top if doc_id in relevant)\n+    hits = len(relevant.intersection(top))\n     return hits / len(relevant)\n \n \n@@ -34,7 +34,7 @@\n     top = list(ranked_ids)[:k]\n     if not top:\n         return 0.0\n-    hits = sum(1 for doc_id in top if doc_id in relevant)\n+    hits = len(relevant.intersection(top))\n     return hits / len(top)\n \n \n"
+    },
+    {
+      "task": "metrics",
+      "arm": "B",
+      "original_checks": 6,
+      "passed": 10,
+      "checks": 10,
+      "pack": 71,
+      "input_tokens": 56640,
+      "cached_input_tokens": 51250,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 378,
+      "reasoning_output_tokens": 0,
+      "uncached": 5390,
+      "command_count": 3,
+      "pack_text": "# Context pack\n\nQuery: Recall and precision top k ranking metrics\n\n> Graph unavailable — FTS-only neighborhood.\n\n## Decisions & facts\n\n- **Recall and precision top k ranking metrics** (rule): Repeated document IDs occupy a ranking position but only their first occurrence can count as a hit. Keep the original observed prefix length for precision.\n",
+      "patch": "--- a/ir_metrics.py\n+++ b/ir_metrics.py\n@@ -18,7 +18,7 @@\n     if not relevant:\n         return 0.0\n     top = list(ranked_ids)[:k]\n-    hits = sum(1 for doc_id in top if doc_id in relevant)\n+    hits = len(relevant.intersection(top))\n     return hits / len(relevant)\n \n \n@@ -34,7 +34,7 @@\n     top = list(ranked_ids)[:k]\n     if not top:\n         return 0.0\n-    hits = sum(1 for doc_id in top if doc_id in relevant)\n+    hits = len(relevant.intersection(top))\n     return hits / len(top)\n \n \n"
+    },
+    {
+      "task": "noise",
+      "arm": "A",
+      "original_checks": 6,
+      "passed": 10,
+      "checks": 10,
+      "pack": 289,
+      "input_tokens": 55376,
+      "cached_input_tokens": 50527,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 324,
+      "reasoning_output_tokens": 0,
+      "uncached": 4849,
+      "command_count": 3,
+      "pack_text": "# Context pack\n\nQuery: Context pack noise budget measurement\n\n> Graph unavailable — FTS-only neighborhood.\n\n## Decisions & facts\n\n- **Budget: greedy truncation** (decision): Project brain decision/fact about budget: greedy truncation. Related keywords: 1500 tokens, greedy truncation, slots, pack framing. Used by coding agents via recall and context_pack.\n- **Claude context window 8k myth** (decision): Some docs mention 8k windows; brainkm pack budget is unrelated at 1500 tokens.\n- **Token budget current 1500** (decision): Hard agent-facing pack budget is 1500 tokens by default.\n- **Context pack noise budget measurement** (rule): Measure pack noise over distinct document IDs, including each irrelevant ID once. Empty packs keep their current zero score.\n- **Spreading redundant near-duplicates before packing context** (fact): Need spreading redundant near-duplicates before packing context.\n- **Budget: 1500 tokens** (fact): Project brain decision/fact about budget: 1500 tokens. Related keywords: 1500 tokens, greedy truncation, slots, pack framing. Used by coding agents via recal…\n- **Budget: pack framing** (error): Project brain decision/fact about budget: pack framing. Related keywords: 1500 tokens, greedy truncation, slots, pack framing. Used by coding agents via reca…\n",
+      "patch": "--- a/ir_metrics.py\n+++ b/ir_metrics.py\n@@ -57,8 +57,8 @@\n     included_ids: Sequence[str],\n     relevant_ids: Sequence[str] | set[str],\n ) -> float:\n-    \"\"\"Fraction of pack-included ids that are not relevant (0 if pack empty).\"\"\"\n-    included = list(included_ids)\n+    \"\"\"Fraction of distinct pack IDs that are irrelevant (0 if pack empty).\"\"\"\n+    included = set(included_ids)\n     if not included:\n         return 0.0\n     relevant = set(relevant_ids)\n"
+    },
+    {
+      "task": "noise",
+      "arm": "B",
+      "original_checks": 6,
+      "passed": 10,
+      "checks": 10,
+      "pack": 144,
+      "input_tokens": 54470,
+      "cached_input_tokens": 49837,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 365,
+      "reasoning_output_tokens": 0,
+      "uncached": 4633,
+      "command_count": 3,
+      "pack_text": "# Context pack\n\nQuery: Context pack noise budget measurement\n\n> Graph unavailable — FTS-only neighborhood.\n\n## Decisions & facts\n\n- **Budget: greedy truncation** (decision): Project brain decision/fact about budget: greedy truncation. Related keywords: 1500 tokens, greedy truncation, slots, pack framing. Used by coding agents via recall and context_pack.\n- **Claude context window 8k myth** (decision): Some docs mention 8k windows; brainkm pack budget is unrelated at 1500 tokens.\n- **Context pack noise budget measurement** (rule): Measure pack noise over distinct document IDs, including each irrelevant ID once. Empty packs keep their current zero score.\n",
+      "patch": "--- a/ir_metrics.py\n+++ b/ir_metrics.py\n@@ -57,8 +57,8 @@\n     included_ids: Sequence[str],\n     relevant_ids: Sequence[str] | set[str],\n ) -> float:\n-    \"\"\"Fraction of pack-included ids that are not relevant (0 if pack empty).\"\"\"\n-    included = list(included_ids)\n+    \"\"\"Fraction of distinct pack IDs that are not relevant (0 if pack empty).\"\"\"\n+    included = set(included_ids)\n     if not included:\n         return 0.0\n     relevant = set(relevant_ids)\n"
+    },
+    {
+      "task": "lexical",
+      "arm": "A",
+      "original_checks": 6,
+      "passed": 10,
+      "checks": 10,
+      "pack": 142,
+      "input_tokens": 56111,
+      "cached_input_tokens": 50936,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 363,
+      "reasoning_output_tokens": 0,
+      "uncached": 5175,
+      "command_count": 3,
+      "pack_text": "# Context pack\n\nQuery: Lexical search query token overlap policy\n\n> Graph unavailable — FTS-only neighborhood.\n\n## Decisions & facts\n\n- **JWT access token TTL current** (decision): JWT access token TTL is 15 minutes in v2 policy after security review.\n- **Lean pack injection ceiling** (decision): The injection ceiling is fifteen hundred tokens by policy.\n- **Lexical search query token overlap policy** (rule): Distinct query terms are counted once, case-insensitively. Empty or whitespace-only terms never contribute. Preserve short-token word boundaries.\n- **Agents stuffing whole modules into prompts** (fact): Incident: agents stuffing whole modules into prompts blew the context window.\n",
+      "patch": "--- a/lexical.py\n+++ b/lexical.py\n@@ -15,12 +15,14 @@\n \n \n def count_token_overlap(query_tokens_list: list[str], text: str) -> int:\n-    \"\"\"Count query tokens that appear in ``text`` (word boundary or substring for longer tokens).\"\"\"\n+    \"\"\"Count distinct query terms, allowing substring matches for four or more characters.\"\"\"\n     if not query_tokens_list:\n         return 0\n     lower = text.lower()\n     hits = 0\n-    for token in query_tokens_list:\n+    terms = {token.strip().lower() for token in query_tokens_list}\n+    terms.discard(\"\")\n+    for token in terms:\n         if re.search(rf\"\\b{re.escape(token)}\\b\", lower):\n             hits += 1\n         elif len(token) >= 4 and token in lower:\n"
+    },
+    {
+      "task": "lexical",
+      "arm": "B",
+      "original_checks": 6,
+      "passed": 10,
+      "checks": 10,
+      "pack": 70,
+      "input_tokens": 59858,
+      "cached_input_tokens": 53402,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 368,
+      "reasoning_output_tokens": 0,
+      "uncached": 6456,
+      "command_count": 3,
+      "pack_text": "# Context pack\n\nQuery: Lexical search query token overlap policy\n\n> Graph unavailable — FTS-only neighborhood.\n\n## Decisions & facts\n\n- **Lexical search query token overlap policy** (rule): Distinct query terms are counted once, case-insensitively. Empty or whitespace-only terms never contribute. Preserve short-token word boundaries.\n",
+      "patch": "--- a/lexical.py\n+++ b/lexical.py\n@@ -15,12 +15,14 @@\n \n \n def count_token_overlap(query_tokens_list: list[str], text: str) -> int:\n-    \"\"\"Count query tokens that appear in ``text`` (word boundary or substring for longer tokens).\"\"\"\n+    \"\"\"Count distinct query terms case-insensitively, allowing substrings at four characters.\"\"\"\n     if not query_tokens_list:\n         return 0\n     lower = text.lower()\n     hits = 0\n-    for token in query_tokens_list:\n+    tokens = {term.strip().lower() for term in query_tokens_list}\n+    tokens.discard(\"\")\n+    for token in tokens:\n         if re.search(rf\"\\b{re.escape(token)}\\b\", lower):\n             hits += 1\n         elif len(token) >= 4 and token in lower:\n"
+    }
+  ],
+  "cma_v3": [
+    {
+      "query_id": "cma_q_ext_jwt",
+      "gold": [
+        "cma_mem_auth_3",
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_v3_br_auth"
+      ],
+      "before": [
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1",
+        "cma_v3_br_auth"
+      ],
+      "after": [
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1",
+        "cma_v3_br_auth"
+      ],
+      "tokens_before": 181,
+      "tokens_after": 181
+    },
+    {
+      "query_id": "cma_q_ext_budget",
+      "gold": [
+        "cma_mem_budget_0",
+        "cma_budget_new",
+        "cma_ms_s2_budget"
+      ],
+      "before": [
+        "cma_budget_new",
+        "cma_v3_syn_budget",
+        "cma_ms_s2_budget",
+        "cma_noise_budget_8k",
+        "cma_mem_budget_1",
+        "cma_mem_budget_0",
+        "cma_v3_br_budget"
+      ],
+      "after": [
+        "cma_budget_new",
+        "cma_v3_syn_budget",
+        "cma_ms_s2_budget",
+        "cma_noise_budget_8k",
+        "cma_mem_budget_1",
+        "cma_mem_budget_0"
+      ],
+      "tokens_before": 263,
+      "tokens_after": 238
+    },
+    {
+      "query_id": "cma_q_ext_graphify",
+      "gold": [
+        "cma_mem_graph_1"
+      ],
+      "before": [
+        "cma_mem_graph_1"
+      ],
+      "after": [
+        "cma_mem_graph_1"
+      ],
+      "tokens_before": 73,
+      "tokens_after": 73
+    },
+    {
+      "query_id": "cma_q_ext_precompact",
+      "gold": [
+        "cma_mem_hooks_1",
+        "cma_mem_handover_0",
+        "cma_proc_compact"
+      ],
+      "before": [
+        "cma_v3_syn_compact",
+        "cma_mem_hooks_1",
+        "cma_obs_new",
+        "cma_mem_handover_1",
+        "cma_v3_br_compact",
+        "cma_mem_hooks_0"
+      ],
+      "after": [
+        "cma_v3_syn_compact",
+        "cma_mem_hooks_1",
+        "cma_mem_handover_1",
+        "cma_mem_hooks_0"
+      ],
+      "tokens_before": 244,
+      "tokens_after": 196
+    },
+    {
+      "query_id": "cma_q_ext_redact",
+      "gold": [
+        "cma_mem_redaction_0"
+      ],
+      "before": [
+        "cma_mem_redaction_1",
+        "cma_v3_syn_redact",
+        "cma_v3_br_redact",
+        "cma_mem_redaction_0"
+      ],
+      "after": [
+        "cma_mem_redaction_1",
+        "cma_v3_syn_redact",
+        "cma_mem_redaction_0"
+      ],
+      "tokens_before": 167,
+      "tokens_after": 142
+    },
+    {
+      "query_id": "cma_q_ext_writequeue",
+      "gold": [
+        "cma_mem_queue_0"
+      ],
+      "before": [
+        "cma_mem_queue_1",
+        "cma_v3_syn_writer",
+        "cma_v3_br_writer",
+        "cma_mem_queue_0"
+      ],
+      "after": [
+        "cma_mem_queue_1",
+        "cma_v3_syn_writer",
+        "cma_v3_br_writer",
+        "cma_mem_queue_0"
+      ],
+      "tokens_before": 165,
+      "tokens_after": 165
+    },
+    {
+      "query_id": "cma_q_ext_frozen",
+      "gold": [
+        "cma_mem_handover_1"
+      ],
+      "before": [
+        "cma_mem_handover_1",
+        "cma_mem_hooks_1",
+        "cma_mem_handover_0",
+        "cma_mem_hooks_0"
+      ],
+      "after": [
+        "cma_mem_handover_1",
+        "cma_mem_hooks_2",
+        "cma_mem_handover_0"
+      ],
+      "tokens_before": 211,
+      "tokens_after": 166
+    },
+    {
+      "query_id": "cma_q_ext_http",
+      "gold": [
+        "cma_mem_mcp_1"
+      ],
+      "before": [
+        "cma_v3_syn_serve",
+        "cma_mem_mcp_1",
+        "cma_v3_br_serve"
+      ],
+      "after": [
+        "cma_v3_syn_serve",
+        "cma_mem_mcp_1"
+      ],
+      "tokens_before": 122,
+      "tokens_after": 96
+    },
+    {
+      "query_id": "cma_q_ext_bm25",
+      "gold": [
+        "cma_mem_fts_0"
+      ],
+      "before": [
+        "cma_mem_fts_1",
+        "cma_mem_fts_3"
+      ],
+      "after": [
+        "cma_mem_fts_1",
+        "cma_mem_fts_3"
+      ],
+      "tokens_before": 120,
+      "tokens_after": 120
+    },
+    {
+      "query_id": "cma_q_ext_minilm",
+      "gold": [
+        "cma_mem_semantic_0"
+      ],
+      "before": [
+        "cma_mem_semantic_1"
+      ],
+      "after": [
+        "cma_mem_semantic_1"
+      ],
+      "tokens_before": 80,
+      "tokens_after": 80
+    },
+    {
+      "query_id": "cma_q_ext_tui",
+      "gold": [
+        "cma_mem_install_0"
+      ],
+      "before": [
+        "cma_mem_install_1",
+        "cma_mem_install_0"
+      ],
+      "after": [
+        "cma_mem_install_1",
+        "cma_mem_install_0"
+      ],
+      "tokens_before": 130,
+      "tokens_after": 130
+    },
+    {
+      "query_id": "cma_q_ext_ollama",
+      "gold": [
+        "cma_mem_distill_1"
+      ],
+      "before": [
+        "cma_distill_new",
+        "cma_mem_distill_1",
+        "cma_mem_distill_0",
+        "cma_mem_distill_3"
+      ],
+      "after": [
+        "cma_distill_new",
+        "cma_mem_distill_1",
+        "cma_mem_distill_0",
+        "cma_mem_distill_3"
+      ],
+      "tokens_before": 205,
+      "tokens_after": 205
+    },
+    {
+      "query_id": "cma_q_upd_ttl",
+      "gold": [
+        "cma_ttl_new"
+      ],
+      "before": [
+        "cma_ttl_new",
+        "cma_v3_ttl_new",
+        "cma_budget_new",
+        "cma_v3_syn_budget",
+        "cma_mem_auth_1",
+        "cma_v3_br_budget"
+      ],
+      "after": [
+        "cma_ttl_new",
+        "cma_v3_ttl_new",
+        "cma_mem_auth_1"
+      ],
+      "tokens_before": 189,
+      "tokens_after": 119
+    },
+    {
+      "query_id": "cma_q_upd_budget",
+      "gold": [
+        "cma_budget_new"
+      ],
+      "before": [
+        "cma_budget_new",
+        "cma_ttl_new",
+        "cma_mem_budget_1",
+        "cma_noise_neo4j",
+        "cma_noise_budget_8k",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0"
+      ],
+      "after": [
+        "cma_budget_new",
+        "cma_mem_budget_1",
+        "cma_noise_budget_8k",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0"
+      ],
+      "tokens_before": 282,
+      "tokens_after": 230
+    },
+    {
+      "query_id": "cma_q_hop_recall_q",
+      "gold": [
+        "cma_fn_compile_context_pack"
+      ],
+      "before": [
+        "cma_mem_budget_2",
+        "cma_v3_br_diversify",
+        "cma_mem_budget_0",
+        "cma_mem_budget_3",
+        "cma_ms_s1_budget"
+      ],
+      "after": [
+        "cma_mem_budget_2",
+        "cma_v3_br_diversify",
+        "cma_ms_s1_budget"
+      ],
+      "tokens_before": 219,
+      "tokens_after": 124
+    },
+    {
+      "query_id": "cma_q_proc_auth",
+      "gold": [
+        "cma_proc_auth"
+      ],
+      "before": [
+        "cma_mem_auth_1",
+        "cma_ms_s2_auth",
+        "cma_ms_s1_auth"
+      ],
+      "after": [
+        "cma_mem_auth_1",
+        "cma_ms_s2_auth",
+        "cma_ms_s1_auth",
+        "cma_proc_auth"
+      ],
+      "tokens_before": 124,
+      "tokens_after": 157
+    },
+    {
+      "query_id": "cma_q_proc_graph",
+      "gold": [
+        "cma_proc_graph"
+      ],
+      "before": [
+        "cma_mem_graph_1",
+        "cma_v3_syn_graph",
+        "cma_ms_s2_graph",
+        "cma_v3_br_graph",
+        "cma_ms_s1_graph"
+      ],
+      "after": [
+        "cma_mem_graph_1",
+        "cma_v3_syn_graph",
+        "cma_ms_s2_graph",
+        "cma_proc_graph"
+      ],
+      "tokens_before": 176,
+      "tokens_after": 155
+    },
+    {
+      "query_id": "cma_q_proc_compact",
+      "gold": [
+        "cma_proc_compact"
+      ],
+      "before": [
+        "cma_v3_syn_compact",
+        "cma_v3_br_compact",
+        "cma_proc_compact",
+        "cma_proc_serve"
+      ],
+      "after": [
+        "cma_v3_syn_compact",
+        "cma_proc_compact"
+      ],
+      "tokens_before": 141,
+      "tokens_after": 87
+    },
+    {
+      "query_id": "cma_q_proc_serve",
+      "gold": [
+        "cma_proc_serve"
+      ],
+      "before": [
+        "cma_v3_syn_serve",
+        "cma_mem_mcp_1",
+        "cma_mem_install_1",
+        "cma_mem_distill_1",
+        "cma_noise_budget_8k",
+        "cma_v3_br_serve"
+      ],
+      "after": [
+        "cma_v3_syn_serve",
+        "cma_mem_mcp_1",
+        "cma_mem_install_1",
+        "cma_mem_distill_1",
+        "cma_v3_br_serve",
+        "cma_proc_serve"
+      ],
+      "tokens_before": 263,
+      "tokens_after": 261
+    },
+    {
+      "query_id": "cma_q_ext_para_jwt",
+      "gold": [
+        "cma_ms_s2_auth",
+        "cma_mem_auth_3"
+      ],
+      "before": [
+        "cma_v3_syn_auth",
+        "cma_v3_syn_budget",
+        "cma_ms_s2_auth",
+        "cma_ms_s2_budget",
+        "cma_v3_syn_hooks",
+        "cma_v3_br_auth",
+        "cma_v3_br_hooks",
+        "cma_v3_br_budget"
+      ],
+      "after": [
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_v3_br_auth"
+      ],
+      "tokens_before": 241,
+      "tokens_after": 114
+    },
+    {
+      "query_id": "cma_q_ext_para_budget",
+      "gold": [
+        "cma_ms_s2_budget",
+        "cma_budget_new",
+        "cma_mem_budget_0",
+        "cma_ms_s1_budget"
+      ],
+      "before": [
+        "cma_budget_new",
+        "cma_v3_syn_budget",
+        "cma_ms_s2_budget",
+        "cma_mem_budget_1",
+        "cma_noise_budget_8k",
+        "cma_v3_br_budget",
+        "cma_ms_s1_budget"
+      ],
+      "after": [
+        "cma_budget_new",
+        "cma_v3_syn_budget",
+        "cma_ms_s2_budget",
+        "cma_mem_budget_1",
+        "cma_noise_budget_8k",
+        "cma_v3_br_budget",
+        "cma_ms_s1_budget"
+      ],
+      "tokens_before": 242,
+      "tokens_after": 242
+    },
+    {
+      "query_id": "cma_q_ext_para_graph",
+      "gold": [
+        "cma_ms_s2_graph",
+        "cma_proc_graph"
+      ],
+      "before": [
+        "cma_v3_syn_compact",
+        "cma_v3_syn_graph",
+        "cma_ms_s2_graph",
+        "cma_v3_br_graph",
+        "cma_v3_br_compact"
+      ],
+      "after": [
+        "cma_v3_syn_graph",
+        "cma_ms_s2_graph",
+        "cma_v3_br_graph"
+      ],
+      "tokens_before": 194,
+      "tokens_after": 147
+    },
+    {
+      "query_id": "cma_q_ext_para_remember",
+      "gold": [
+        "cma_ms_s4_hooks",
+        "cma_mem_hooks_3"
+      ],
+      "before": [
+        "cma_v3_syn_budget",
+        "cma_mem_hooks_1",
+        "cma_v3_syn_hooks",
+        "cma_ms_s4_hooks",
+        "cma_v3_br_hooks",
+        "cma_v3_br_budget",
+        "cma_ms_s3_hooks",
+        "cma_mem_hooks_3"
+      ],
+      "after": [
+        "cma_mem_hooks_1",
+        "cma_v3_syn_hooks",
+        "cma_ms_s4_hooks",
+        "cma_ms_s3_hooks",
+        "cma_mem_hooks_3"
+      ],
+      "tokens_before": 308,
+      "tokens_after": 236
+    },
+    {
+      "query_id": "cma_q_ext_para_redact",
+      "gold": [
+        "cma_mem_redaction_0",
+        "cma_mem_redaction_1"
+      ],
+      "before": [
+        "cma_ttl_new",
+        "cma_mem_redaction_1",
+        "cma_v3_syn_redact",
+        "cma_ms_s4_hooks",
+        "cma_v3_br_redact",
+        "cma_mem_redaction_0"
+      ],
+      "after": [
+        "cma_mem_redaction_1",
+        "cma_v3_syn_redact",
+        "cma_mem_redaction_0"
+      ],
+      "tokens_before": 230,
+      "tokens_after": 146
+    },
+    {
+      "query_id": "cma_q_ext_para_wal",
+      "gold": [
+        "cma_mem_queue_0",
+        "cma_mem_queue_1"
+      ],
+      "before": [
+        "cma_v3_ttl_new",
+        "cma_mem_queue_1",
+        "cma_noise_postgres",
+        "cma_v3_syn_writer",
+        "cma_v3_br_writer"
+      ],
+      "after": [
+        "cma_mem_queue_1",
+        "cma_v3_syn_writer",
+        "cma_v3_br_writer"
+      ],
+      "tokens_before": 218,
+      "tokens_after": 158
+    },
+    {
+      "query_id": "cma_q_ms_auth",
+      "gold": [
+        "cma_ms_s2_auth",
+        "cma_ms_s1_auth"
+      ],
+      "before": [
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1",
+        "cma_v3_br_auth"
+      ],
+      "after": [
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1"
+      ],
+      "tokens_before": 154,
+      "tokens_after": 126
+    },
+    {
+      "query_id": "cma_q_ms_graph",
+      "gold": [
+        "cma_ms_s2_graph",
+        "cma_ms_s1_graph"
+      ],
+      "before": [
+        "cma_ms_s1_graph"
+      ],
+      "after": [
+        "cma_ms_s1_graph"
+      ],
+      "tokens_before": 57,
+      "tokens_after": 57
+    },
+    {
+      "query_id": "cma_q_ms_budget",
+      "gold": [
+        "cma_ms_s2_budget",
+        "cma_ms_s1_budget",
+        "cma_v3_syn_budget",
+        "cma_budget_new"
+      ],
+      "before": [
+        "cma_v3_syn_budget",
+        "cma_ttl_new",
+        "cma_budget_new",
+        "cma_v3_ttl_new",
+        "cma_ms_s2_budget",
+        "cma_ms_s4_hooks",
+        "cma_v3_br_budget"
+      ],
+      "after": [
+        "cma_v3_syn_budget",
+        "cma_ttl_new",
+        "cma_budget_new",
+        "cma_ms_s2_budget",
+        "cma_ms_s4_hooks"
+      ],
+      "tokens_before": 215,
+      "tokens_after": 168
+    },
+    {
+      "query_id": "cma_q_ms_hooks",
+      "gold": [
+        "cma_ms_s4_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "before": [
+        "cma_v3_syn_hooks",
+        "cma_ms_s4_hooks",
+        "cma_v3_br_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "after": [
+        "cma_v3_syn_hooks",
+        "cma_ms_s4_hooks",
+        "cma_v3_br_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "tokens_before": 139,
+      "tokens_after": 139
+    },
+    {
+      "query_id": "cma_q_upd_distill",
+      "gold": [
+        "cma_distill_new"
+      ],
+      "before": [
+        "cma_distill_new",
+        "cma_budget_new",
+        "cma_mem_distill_1",
+        "cma_noise_neo4j",
+        "cma_v3_syn_hooks",
+        "cma_v3_br_hooks",
+        "cma_mem_distill_0"
+      ],
+      "after": [
+        "cma_distill_new",
+        "cma_mem_distill_1",
+        "cma_v3_syn_hooks",
+        "cma_mem_distill_0"
+      ],
+      "tokens_before": 255,
+      "tokens_after": 177
+    },
+    {
+      "query_id": "cma_q_upd_observe",
+      "gold": [
+        "cma_obs_new"
+      ],
+      "before": [
+        "cma_obs_new",
+        "cma_v3_syn_hooks",
+        "cma_ms_s4_hooks",
+        "cma_v3_br_hooks",
+        "cma_v3_noise_limit_rate",
+        "cma_mem_hooks_3"
+      ],
+      "after": [
+        "cma_obs_new",
+        "cma_v3_syn_hooks",
+        "cma_ms_s4_hooks",
+        "cma_mem_hooks_3"
+      ],
+      "tokens_before": 206,
+      "tokens_after": 157
+    },
+    {
+      "query_id": "cma_v3_q_budget",
+      "gold": [
+        "cma_v3_syn_budget"
+      ],
+      "before": [
+        "cma_v3_syn_budget",
+        "cma_v3_br_budget",
+        "cma_v3_noise_limit_rate",
+        "cma_v3_noise_limit_cpu",
+        "cma_ms_s1_budget"
+      ],
+      "after": [
+        "cma_v3_syn_budget",
+        "cma_v3_br_budget",
+        "cma_v3_noise_limit_rate",
+        "cma_v3_noise_limit_cpu"
+      ],
+      "tokens_before": 148,
+      "tokens_after": 124
+    },
+    {
+      "query_id": "cma_v3_q_auth",
+      "gold": [
+        "cma_v3_syn_auth"
+      ],
+      "before": [
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_v3_br_auth"
+      ],
+      "after": [
+        "cma_v3_syn_auth",
+        "cma_ms_s2_auth",
+        "cma_v3_br_auth"
+      ],
+      "tokens_before": 112,
+      "tokens_after": 112
+    },
+    {
+      "query_id": "cma_v3_q_graph",
+      "gold": [
+        "cma_v3_syn_graph"
+      ],
+      "before": [
+        "cma_v3_syn_compact",
+        "cma_v3_syn_graph",
+        "cma_ms_s2_graph",
+        "cma_v3_br_graph",
+        "cma_v3_br_compact"
+      ],
+      "after": [
+        "cma_v3_syn_graph",
+        "cma_v3_br_graph"
+      ],
+      "tokens_before": 196,
+      "tokens_after": 110
+    },
+    {
+      "query_id": "cma_v3_q_hooks",
+      "gold": [
+        "cma_v3_syn_hooks"
+      ],
+      "before": [
+        "cma_noise_jwt_cookie",
+        "cma_v3_syn_hooks",
+        "cma_v3_br_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "after": [
+        "cma_v3_syn_hooks",
+        "cma_v3_br_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "tokens_before": 134,
+      "tokens_after": 107
+    },
+    {
+      "query_id": "cma_v3_q_redact",
+      "gold": [
+        "cma_v3_syn_redact"
+      ],
+      "before": [
+        "cma_v3_syn_redact",
+        "cma_v3_br_redact"
+      ],
+      "after": [
+        "cma_v3_syn_redact",
+        "cma_v3_br_redact"
+      ],
+      "tokens_before": 77,
+      "tokens_after": 77
+    },
+    {
+      "query_id": "cma_v3_q_writer",
+      "gold": [
+        "cma_v3_syn_writer"
+      ],
+      "before": [
+        "cma_v3_ttl_new",
+        "cma_mem_queue_1",
+        "cma_v3_br_writer",
+        "cma_v3_syn_writer",
+        "cma_mem_queue_0"
+      ],
+      "after": [
+        "cma_mem_queue_1",
+        "cma_v3_br_writer",
+        "cma_v3_syn_writer"
+      ],
+      "tokens_before": 245,
+      "tokens_after": 160
+    },
+    {
+      "query_id": "cma_v3_q_compact",
+      "gold": [
+        "cma_v3_syn_compact"
+      ],
+      "before": [
+        "cma_v3_syn_compact",
+        "cma_v3_br_compact",
+        "cma_v3_br_diversify"
+      ],
+      "after": [
+        "cma_v3_syn_compact",
+        "cma_v3_br_compact"
+      ],
+      "tokens_before": 147,
+      "tokens_after": 108
+    },
+    {
+      "query_id": "cma_v3_q_serve",
+      "gold": [
+        "cma_v3_syn_serve"
+      ],
+      "before": [
+        "cma_v3_syn_serve",
+        "cma_v3_ttl_new",
+        "cma_mem_install_1",
+        "cma_mem_distill_1",
+        "cma_v3_br_serve",
+        "cma_mem_distill_3"
+      ],
+      "after": [
+        "cma_v3_syn_serve",
+        "cma_v3_br_serve",
+        "cma_proc_serve"
+      ],
+      "tokens_before": 260,
+      "tokens_after": 114
+    },
+    {
+      "query_id": "cma_v3_q_diversify",
+      "gold": [
+        "cma_fn_diversify_hits"
+      ],
+      "before": [
+        "cma_v3_syn_compact",
+        "cma_v3_br_diversify",
+        "cma_v3_br_compact"
+      ],
+      "after": [
+        "cma_v3_br_diversify"
+      ],
+      "tokens_before": 147,
+      "tokens_after": 75
+    },
+    {
+      "query_id": "cma_v3_q_promote",
+      "gold": [
+        "cma_fn_promote_observation"
+      ],
+      "before": [
+        "cma_v3_br_promote"
+      ],
+      "after": [
+        "cma_v3_br_promote"
+      ],
+      "tokens_before": 57,
+      "tokens_after": 57
+    },
+    {
+      "query_id": "cma_v3_q_ttl",
+      "gold": [
+        "cma_v3_ttl_new"
+      ],
+      "before": [
+        "cma_v3_ttl_new",
+        "cma_ttl_new"
+      ],
+      "after": [
+        "cma_v3_ttl_new",
+        "cma_ttl_new"
+      ],
+      "tokens_before": 141,
+      "tokens_after": 141
+    }
+  ],
+  "retrieval_v1": [
+    {
+      "query_id": "q_budget_truncate",
+      "gold": [
+        "rb_budget_policy"
+      ],
+      "before": [
+        "rb_budget_policy"
+      ],
+      "after": [
+        "rb_budget_policy"
+      ],
+      "tokens_before": 56,
+      "tokens_after": 56
+    },
+    {
+      "query_id": "q_budget_tiktoken",
+      "gold": [
+        "rb_budget_tiktoken"
+      ],
+      "before": [
+        "rb_budget_tiktoken"
+      ],
+      "after": [
+        "rb_budget_tiktoken"
+      ],
+      "tokens_before": 50,
+      "tokens_after": 50
+    },
+    {
+      "query_id": "q_budget_slots",
+      "gold": [
+        "rb_budget_slots"
+      ],
+      "before": [
+        "rb_budget_slots"
+      ],
+      "after": [
+        "rb_budget_slots"
+      ],
+      "tokens_before": 53,
+      "tokens_after": 53
+    },
+    {
+      "query_id": "q_wal_checkpoint",
+      "gold": [
+        "rb_wal_rule"
+      ],
+      "before": [
+        "rb_wal_rule",
+        "rb_hook_handover",
+        "rb_wal_busy"
+      ],
+      "after": [
+        "rb_wal_rule",
+        "rb_wal_busy"
+      ],
+      "tokens_before": 119,
+      "tokens_after": 87
+    },
+    {
+      "query_id": "q_wal_mode",
+      "gold": [
+        "rb_wal_mode"
+      ],
+      "before": [
+        "rb_wal_mode",
+        "rb_wal_busy"
+      ],
+      "after": [
+        "rb_wal_mode"
+      ],
+      "tokens_before": 73,
+      "tokens_after": 53
+    },
+    {
+      "query_id": "q_wal_busy",
+      "gold": [
+        "rb_wal_busy"
+      ],
+      "before": [
+        "rb_wal_busy",
+        "rb_wal_rule"
+      ],
+      "after": [
+        "rb_wal_busy",
+        "rb_wal_rule"
+      ],
+      "tokens_before": 73,
+      "tokens_after": 73
+    },
+    {
+      "query_id": "q_graph_import",
+      "gold": [
+        "rb_graph_import"
+      ],
+      "before": [
+        "rb_graph_import"
+      ],
+      "after": [
+        "rb_graph_import"
+      ],
+      "tokens_before": 54,
+      "tokens_after": 54
+    },
+    {
+      "query_id": "q_graph_routing",
+      "gold": [
+        "rb_graph_routing"
+      ],
+      "before": [
+        "rb_graph_routing",
+        "rb_budget_slots"
+      ],
+      "after": [
+        "rb_graph_routing"
+      ],
+      "tokens_before": 83,
+      "tokens_after": 59
+    },
+    {
+      "query_id": "q_graph_autosync",
+      "gold": [
+        "rb_graph_autosync"
+      ],
+      "before": [
+        "rb_graph_autosync"
+      ],
+      "after": [
+        "rb_graph_autosync"
+      ],
+      "tokens_before": 59,
+      "tokens_after": 59
+    },
+    {
+      "query_id": "q_mcp_dispatch",
+      "gold": [
+        "rb_mcp_dispatch"
+      ],
+      "before": [
+        "rb_mcp_dispatch"
+      ],
+      "after": [
+        "rb_mcp_dispatch"
+      ],
+      "tokens_before": 58,
+      "tokens_after": 58
+    },
+    {
+      "query_id": "q_mcp_http",
+      "gold": [
+        "rb_mcp_resources"
+      ],
+      "before": [
+        "rb_mcp_resources"
+      ],
+      "after": [
+        "rb_mcp_resources"
+      ],
+      "tokens_before": 52,
+      "tokens_after": 52
+    },
+    {
+      "query_id": "q_mcp_schema",
+      "gold": [
+        "rb_mcp_output"
+      ],
+      "before": [
+        "rb_mcp_output"
+      ],
+      "after": [
+        "rb_mcp_output"
+      ],
+      "tokens_before": 52,
+      "tokens_after": 52
+    },
+    {
+      "query_id": "q_hook_frozen",
+      "gold": [
+        "rb_hook_snapshot"
+      ],
+      "before": [
+        "rb_hook_snapshot",
+        "rb_distill_redact"
+      ],
+      "after": [
+        "rb_hook_snapshot"
+      ],
+      "tokens_before": 78,
+      "tokens_after": 54
+    },
+    {
+      "query_id": "q_hook_handover",
+      "gold": [
+        "rb_hook_handover"
+      ],
+      "before": [
+        "rb_hook_handover",
+        "rb_wal_rule"
+      ],
+      "after": [
+        "rb_hook_handover",
+        "rb_wal_rule"
+      ],
+      "tokens_before": 101,
+      "tokens_after": 101
+    },
+    {
+      "query_id": "q_hook_capture",
+      "gold": [
+        "rb_hook_capture"
+      ],
+      "before": [
+        "rb_distill_modes",
+        "rb_hook_capture"
+      ],
+      "after": [
+        "rb_distill_modes",
+        "rb_hook_capture"
+      ],
+      "tokens_before": 85,
+      "tokens_after": 85
+    },
+    {
+      "query_id": "q_abs_percentile",
+      "gold": [
+        "rb_abs_percentile"
+      ],
+      "before": [
+        "rb_abs_percentile"
+      ],
+      "after": [
+        "rb_abs_percentile"
+      ],
+      "tokens_before": 52,
+      "tokens_after": 52
+    },
+    {
+      "query_id": "q_abs_min",
+      "gold": [
+        "rb_abs_min_score"
+      ],
+      "before": [
+        "rb_abs_min_score"
+      ],
+      "after": [
+        "rb_abs_min_score"
+      ],
+      "tokens_before": 50,
+      "tokens_after": 50
+    },
+    {
+      "query_id": "q_abs_max",
+      "gold": [
+        "rb_abs_max_turn"
+      ],
+      "before": [
+        "rb_abs_max_turn"
+      ],
+      "after": [
+        "rb_abs_max_turn"
+      ],
+      "tokens_before": 57,
+      "tokens_after": 57
+    },
+    {
+      "query_id": "q_distill_modes",
+      "gold": [
+        "rb_distill_modes"
+      ],
+      "before": [
+        "rb_distill_modes",
+        "rb_hook_capture"
+      ],
+      "after": [
+        "rb_distill_modes",
+        "rb_hook_capture"
+      ],
+      "tokens_before": 88,
+      "tokens_after": 88
+    },
+    {
+      "query_id": "q_distill_redact",
+      "gold": [
+        "rb_distill_redact"
+      ],
+      "before": [
+        "rb_distill_redact"
+      ],
+      "after": [
+        "rb_distill_redact"
+      ],
+      "tokens_before": 55,
+      "tokens_after": 55
+    },
+    {
+      "query_id": "q_distill_claude",
+      "gold": [
+        "rb_distill_claude"
+      ],
+      "before": [
+        "rb_distill_claude",
+        "rb_hook_capture"
+      ],
+      "after": [
+        "rb_distill_claude",
+        "rb_hook_capture"
+      ],
+      "tokens_before": 80,
+      "tokens_after": 80
+    },
+    {
+      "query_id": "q_sem_onnx",
+      "gold": [
+        "rb_sem_onnx"
+      ],
+      "before": [
+        "rb_sem_consent",
+        "rb_sem_onnx"
+      ],
+      "after": [
+        "rb_sem_consent",
+        "rb_sem_onnx"
+      ],
+      "tokens_before": 74,
+      "tokens_after": 74
+    },
+    {
+      "query_id": "q_sem_ce",
+      "gold": [
+        "rb_sem_rerank"
+      ],
+      "before": [
+        "rb_sem_rerank",
+        "rb_sem_onnx"
+      ],
+      "after": [
+        "rb_sem_rerank"
+      ],
+      "tokens_before": 78,
+      "tokens_after": 53
+    },
+    {
+      "query_id": "q_sem_consent",
+      "gold": [
+        "rb_sem_consent"
+      ],
+      "before": [
+        "rb_sem_consent",
+        "rb_sem_onnx"
+      ],
+      "after": [
+        "rb_sem_consent",
+        "rb_sem_onnx"
+      ],
+      "tokens_before": 71,
+      "tokens_after": 71
+    },
+    {
+      "query_id": "q_learn_coact",
+      "gold": [
+        "rb_learn_coact"
+      ],
+      "before": [
+        "rb_learn_coact",
+        "rb_hook_capture"
+      ],
+      "after": [
+        "rb_learn_coact"
+      ],
+      "tokens_before": 80,
+      "tokens_after": 54
+    },
+    {
+      "query_id": "q_learn_proc",
+      "gold": [
+        "rb_learn_proc"
+      ],
+      "before": [
+        "rb_learn_proc",
+        "rb_learn_coact"
+      ],
+      "after": [
+        "rb_learn_proc",
+        "rb_learn_coact"
+      ],
+      "tokens_before": 75,
+      "tokens_after": 75
+    },
+    {
+      "query_id": "q_learn_decay",
+      "gold": [
+        "rb_learn_decay"
+      ],
+      "before": [
+        "rb_learn_decay"
+      ],
+      "after": [
+        "rb_learn_decay"
+      ],
+      "tokens_before": 50,
+      "tokens_after": 50
+    },
+    {
+      "query_id": "q_temp_jwt",
+      "gold": [
+        "rb_temp_new_jwt"
+      ],
+      "before": [
+        "rb_temp_new_jwt"
+      ],
+      "after": [
+        "rb_temp_new_jwt"
+      ],
+      "tokens_before": 66,
+      "tokens_after": 66
+    },
+    {
+      "query_id": "q_temp_ppr",
+      "gold": [
+        "rb_temp_new_ppr"
+      ],
+      "before": [
+        "rb_temp_new_ppr"
+      ],
+      "after": [
+        "rb_temp_new_ppr"
+      ],
+      "tokens_before": 49,
+      "tokens_after": 49
+    },
+    {
+      "query_id": "q_multi_budget",
+      "gold": [
+        "rb_budget_policy",
+        "rb_budget_tiktoken",
+        "rb_budget_slots"
+      ],
+      "before": [
+        "rb_budget_policy",
+        "rb_budget_tiktoken",
+        "rb_budget_slots"
+      ],
+      "after": [
+        "rb_budget_policy",
+        "rb_budget_tiktoken",
+        "rb_budget_slots"
+      ],
+      "tokens_before": 101,
+      "tokens_after": 101
+    },
+    {
+      "query_id": "q_multi_wal",
+      "gold": [
+        "rb_wal_rule",
+        "rb_wal_mode",
+        "rb_wal_busy"
+      ],
+      "before": [
+        "rb_wal_rule",
+        "rb_wal_mode",
+        "rb_wal_busy"
+      ],
+      "after": [
+        "rb_wal_rule",
+        "rb_wal_mode",
+        "rb_wal_busy"
+      ],
+      "tokens_before": 95,
+      "tokens_after": 95
+    },
+    {
+      "query_id": "q_multi_graph",
+      "gold": [
+        "rb_graph_import",
+        "rb_graph_routing",
+        "rb_graph_autosync"
+      ],
+      "before": [
+        "rb_graph_routing",
+        "rb_graph_autosync",
+        "rb_graph_import"
+      ],
+      "after": [
+        "rb_graph_routing",
+        "rb_graph_autosync",
+        "rb_graph_import"
+      ],
+      "tokens_before": 110,
+      "tokens_after": 110
+    },
+    {
+      "query_id": "q_multi_mcp",
+      "gold": [
+        "rb_mcp_dispatch",
+        "rb_mcp_resources",
+        "rb_mcp_output"
+      ],
+      "before": [
+        "rb_mcp_dispatch",
+        "rb_mcp_resources",
+        "rb_mcp_output"
+      ],
+      "after": [
+        "rb_mcp_dispatch",
+        "rb_mcp_resources",
+        "rb_mcp_output"
+      ],
+      "tokens_before": 102,
+      "tokens_after": 102
+    },
+    {
+      "query_id": "q_multi_hooks",
+      "gold": [
+        "rb_hook_snapshot",
+        "rb_hook_handover",
+        "rb_hook_capture"
+      ],
+      "before": [
+        "rb_hook_snapshot",
+        "rb_hook_handover",
+        "rb_wal_rule",
+        "rb_hook_capture"
+      ],
+      "after": [
+        "rb_hook_snapshot",
+        "rb_hook_handover",
+        "rb_wal_rule",
+        "rb_hook_capture"
+      ],
+      "tokens_before": 128,
+      "tokens_after": 128
+    },
+    {
+      "query_id": "q_multi_abs",
+      "gold": [
+        "rb_abs_percentile",
+        "rb_abs_min_score",
+        "rb_abs_max_turn"
+      ],
+      "before": [
+        "rb_abs_percentile",
+        "rb_abs_max_turn",
+        "rb_abs_min_score"
+      ],
+      "after": [
+        "rb_abs_percentile",
+        "rb_abs_max_turn",
+        "rb_abs_min_score"
+      ],
+      "tokens_before": 98,
+      "tokens_after": 98
+    },
+    {
+      "query_id": "q_multi_distill",
+      "gold": [
+        "rb_distill_modes",
+        "rb_distill_redact",
+        "rb_distill_claude"
+      ],
+      "before": [
+        "rb_distill_redact",
+        "rb_distill_claude",
+        "rb_distill_modes",
+        "rb_hook_capture"
+      ],
+      "after": [
+        "rb_distill_redact",
+        "rb_distill_claude",
+        "rb_distill_modes",
+        "rb_hook_capture"
+      ],
+      "tokens_before": 136,
+      "tokens_after": 136
+    },
+    {
+      "query_id": "q_multi_sem",
+      "gold": [
+        "rb_sem_onnx",
+        "rb_sem_rerank",
+        "rb_sem_consent"
+      ],
+      "before": [
+        "rb_sem_consent",
+        "rb_sem_onnx",
+        "rb_sem_rerank"
+      ],
+      "after": [
+        "rb_sem_consent",
+        "rb_sem_onnx",
+        "rb_sem_rerank"
+      ],
+      "tokens_before": 97,
+      "tokens_after": 97
+    },
+    {
+      "query_id": "q_multi_learn",
+      "gold": [
+        "rb_learn_coact",
+        "rb_learn_proc",
+        "rb_learn_decay"
+      ],
+      "before": [
+        "rb_learn_decay",
+        "rb_learn_proc",
+        "rb_learn_coact"
+      ],
+      "after": [
+        "rb_learn_decay",
+        "rb_learn_proc",
+        "rb_learn_coact"
+      ],
+      "tokens_before": 94,
+      "tokens_after": 94
+    },
+    {
+      "query_id": "q_multi_auth_temporal",
+      "gold": [
+        "rb_temp_new_jwt",
+        "rb_temp_old_auth"
+      ],
+      "before": [
+        "rb_temp_new_jwt",
+        "rb_temp_old_auth"
+      ],
+      "after": [
+        "rb_temp_new_jwt",
+        "rb_temp_old_auth"
+      ],
+      "tokens_before": 92,
+      "tokens_after": 92
+    },
+    {
+      "query_id": "q_multi_activation",
+      "gold": [
+        "rb_temp_new_ppr",
+        "rb_temp_old_bfs"
+      ],
+      "before": [
+        "rb_temp_old_bfs",
+        "rb_temp_new_ppr"
+      ],
+      "after": [
+        "rb_temp_old_bfs",
+        "rb_temp_new_ppr"
+      ],
+      "tokens_before": 71,
+      "tokens_after": 71
+    },
+    {
+      "query_id": "q_soft_budget",
+      "gold": [
+        "rb_budget_policy"
+      ],
+      "before": [
+        "rb_budget_policy",
+        "rb_temp_new_jwt"
+      ],
+      "after": [
+        "rb_budget_policy",
+        "rb_temp_new_jwt"
+      ],
+      "tokens_before": 77,
+      "tokens_after": 77
+    },
+    {
+      "query_id": "q_soft_wal",
+      "gold": [
+        "rb_wal_rule"
+      ],
+      "before": [
+        "rb_wal_rule",
+        "rb_hook_handover"
+      ],
+      "after": [
+        "rb_wal_rule"
+      ],
+      "tokens_before": 97,
+      "tokens_after": 65
+    },
+    {
+      "query_id": "q_soft_graph",
+      "gold": [
+        "rb_graph_routing"
+      ],
+      "before": [
+        "rb_graph_routing"
+      ],
+      "after": [
+        "rb_graph_routing"
+      ],
+      "tokens_before": 73,
+      "tokens_after": 73
+    },
+    {
+      "query_id": "q_soft_mcp",
+      "gold": [
+        "rb_mcp_dispatch"
+      ],
+      "before": [
+        "rb_mcp_dispatch"
+      ],
+      "after": [
+        "rb_mcp_dispatch"
+      ],
+      "tokens_before": 53,
+      "tokens_after": 53
+    },
+    {
+      "query_id": "q_soft_hook",
+      "gold": [
+        "rb_hook_snapshot"
+      ],
+      "before": [
+        "rb_hook_snapshot",
+        "rb_learn_coact"
+      ],
+      "after": [
+        "rb_hook_snapshot"
+      ],
+      "tokens_before": 78,
+      "tokens_after": 54
+    },
+    {
+      "query_id": "q_soft_abs",
+      "gold": [
+        "rb_abs_percentile"
+      ],
+      "before": [
+        "rb_abs_percentile"
+      ],
+      "after": [
+        "rb_abs_percentile"
+      ],
+      "tokens_before": 49,
+      "tokens_after": 49
+    },
+    {
+      "query_id": "q_soft_redact",
+      "gold": [
+        "rb_distill_redact"
+      ],
+      "before": [
+        "rb_distill_redact"
+      ],
+      "after": [
+        "rb_distill_redact"
+      ],
+      "tokens_before": 54,
+      "tokens_after": 54
+    },
+    {
+      "query_id": "q_soft_sem",
+      "gold": [
+        "rb_sem_consent"
+      ],
+      "before": [
+        "rb_sem_consent",
+        "rb_temp_old_auth",
+        "rb_sem_onnx"
+      ],
+      "after": [
+        "rb_sem_consent",
+        "rb_temp_old_auth"
+      ],
+      "tokens_before": 92,
+      "tokens_after": 67
+    },
+    {
+      "query_id": "q_soft_proc",
+      "gold": [
+        "rb_learn_proc"
+      ],
+      "before": [
+        "rb_learn_proc"
+      ],
+      "after": [
+        "rb_learn_proc"
+      ],
+      "tokens_before": 60,
+      "tokens_after": 60
+    },
+    {
+      "query_id": "q_soft_ppr",
+      "gold": [
+        "rb_temp_new_ppr"
+      ],
+      "before": [
+        "rb_temp_new_ppr",
+        "rb_temp_old_bfs",
+        "rb_learn_proc"
+      ],
+      "after": [
+        "rb_temp_new_ppr",
+        "rb_temp_old_bfs",
+        "rb_learn_proc"
+      ],
+      "tokens_before": 90,
+      "tokens_after": 90
+    },
+    {
+      "query_id": "q_near_budget_noise",
+      "gold": [
+        "rb_budget_policy"
+      ],
+      "before": [
+        "rb_budget_policy"
+      ],
+      "after": [
+        "rb_budget_policy"
+      ],
+      "tokens_before": 56,
+      "tokens_after": 56
+    },
+    {
+      "query_id": "q_near_wal_noise",
+      "gold": [
+        "rb_wal_rule"
+      ],
+      "before": [
+        "rb_wal_rule",
+        "rb_hook_handover",
+        "rb_wal_busy"
+      ],
+      "after": [
+        "rb_wal_rule",
+        "rb_hook_handover",
+        "rb_wal_busy"
+      ],
+      "tokens_before": 117,
+      "tokens_after": 117
+    },
+    {
+      "query_id": "q_near_graph_noise",
+      "gold": [
+        "rb_graph_import"
+      ],
+      "before": [
+        "rb_graph_routing",
+        "rb_graph_import"
+      ],
+      "after": [
+        "rb_graph_import"
+      ],
+      "tokens_before": 81,
+      "tokens_after": 53
+    },
+    {
+      "query_id": "q_near_mcp_noise",
+      "gold": [
+        "rb_mcp_dispatch"
+      ],
+      "before": [
+        "rb_mcp_dispatch",
+        "rb_graph_autosync",
+        "rb_mcp_output"
+      ],
+      "after": [
+        "rb_mcp_dispatch"
+      ],
+      "tokens_before": 105,
+      "tokens_after": 56
+    }
+  ],
+  "cma_v2": [
+    {
+      "query_id": "cma_q_ext_jwt",
+      "gold": [
+        "cma_mem_auth_3"
+      ],
+      "before": [
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1"
+      ],
+      "after": [
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1"
+      ],
+      "tokens_before": 121,
+      "tokens_after": 121
+    },
+    {
+      "query_id": "cma_q_ext_budget",
+      "gold": [
+        "cma_mem_budget_0",
+        "cma_budget_new",
+        "cma_ms_s2_budget"
+      ],
+      "before": [
+        "cma_budget_new",
+        "cma_ms_s2_budget",
+        "cma_noise_budget_8k",
+        "cma_mem_budget_1",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0",
+        "cma_mem_budget_3"
+      ],
+      "after": [
+        "cma_budget_new",
+        "cma_ms_s2_budget",
+        "cma_noise_budget_8k",
+        "cma_mem_budget_1",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0",
+        "cma_mem_budget_3"
+      ],
+      "tokens_before": 307,
+      "tokens_after": 307
+    },
+    {
+      "query_id": "cma_q_ext_graphify",
+      "gold": [
+        "cma_mem_graph_1"
+      ],
+      "before": [
+        "cma_mem_graph_1"
+      ],
+      "after": [
+        "cma_mem_graph_1"
+      ],
+      "tokens_before": 73,
+      "tokens_after": 73
+    },
+    {
+      "query_id": "cma_q_ext_precompact",
+      "gold": [
+        "cma_mem_hooks_1",
+        "cma_mem_handover_0",
+        "cma_proc_compact"
+      ],
+      "before": [
+        "cma_mem_hooks_1",
+        "cma_obs_new",
+        "cma_mem_handover_1",
+        "cma_mem_hooks_0",
+        "cma_mem_handover_0"
+      ],
+      "after": [
+        "cma_mem_hooks_1",
+        "cma_obs_new",
+        "cma_mem_handover_1",
+        "cma_mem_hooks_0",
+        "cma_mem_handover_0"
+      ],
+      "tokens_before": 239,
+      "tokens_after": 239
+    },
+    {
+      "query_id": "cma_q_ext_redact",
+      "gold": [
+        "cma_mem_redaction_0"
+      ],
+      "before": [
+        "cma_mem_redaction_1",
+        "cma_mem_redaction_0"
+      ],
+      "after": [
+        "cma_mem_redaction_1",
+        "cma_mem_redaction_0"
+      ],
+      "tokens_before": 121,
+      "tokens_after": 121
+    },
+    {
+      "query_id": "cma_q_ext_writequeue",
+      "gold": [
+        "cma_mem_queue_0"
+      ],
+      "before": [
+        "cma_mem_queue_1",
+        "cma_mem_queue_0"
+      ],
+      "after": [
+        "cma_mem_queue_1",
+        "cma_mem_queue_0"
+      ],
+      "tokens_before": 117,
+      "tokens_after": 117
+    },
+    {
+      "query_id": "cma_q_ext_frozen",
+      "gold": [
+        "cma_mem_handover_1"
+      ],
+      "before": [
+        "cma_mem_handover_1",
+        "cma_mem_hooks_1",
+        "cma_mem_handover_0",
+        "cma_mem_hooks_0"
+      ],
+      "after": [
+        "cma_mem_handover_1",
+        "cma_mem_hooks_2",
+        "cma_mem_handover_0"
+      ],
+      "tokens_before": 211,
+      "tokens_after": 166
+    },
+    {
+      "query_id": "cma_q_ext_http",
+      "gold": [
+        "cma_mem_mcp_1"
+      ],
+      "before": [
+        "cma_mem_mcp_1"
+      ],
+      "after": [
+        "cma_mem_mcp_1"
+      ],
+      "tokens_before": 74,
+      "tokens_after": 74
+    },
+    {
+      "query_id": "cma_q_ext_bm25",
+      "gold": [
+        "cma_mem_fts_0"
+      ],
+      "before": [
+        "cma_mem_fts_1",
+        "cma_mem_fts_3"
+      ],
+      "after": [
+        "cma_mem_fts_1",
+        "cma_mem_fts_3"
+      ],
+      "tokens_before": 120,
+      "tokens_after": 120
+    },
+    {
+      "query_id": "cma_q_ext_minilm",
+      "gold": [
+        "cma_mem_semantic_0"
+      ],
+      "before": [
+        "cma_mem_semantic_1"
+      ],
+      "after": [
+        "cma_mem_semantic_1"
+      ],
+      "tokens_before": 80,
+      "tokens_after": 80
+    },
+    {
+      "query_id": "cma_q_ext_tui",
+      "gold": [
+        "cma_mem_install_0"
+      ],
+      "before": [
+        "cma_mem_install_1",
+        "cma_mem_install_0"
+      ],
+      "after": [
+        "cma_mem_install_1",
+        "cma_mem_install_0"
+      ],
+      "tokens_before": 130,
+      "tokens_after": 130
+    },
+    {
+      "query_id": "cma_q_ext_ollama",
+      "gold": [
+        "cma_mem_distill_1"
+      ],
+      "before": [
+        "cma_distill_new",
+        "cma_mem_distill_1",
+        "cma_mem_distill_0",
+        "cma_mem_distill_3"
+      ],
+      "after": [
+        "cma_distill_new",
+        "cma_mem_distill_1",
+        "cma_mem_distill_0",
+        "cma_mem_distill_3"
+      ],
+      "tokens_before": 205,
+      "tokens_after": 205
+    },
+    {
+      "query_id": "cma_q_upd_ttl",
+      "gold": [
+        "cma_ttl_new"
+      ],
+      "before": [
+        "cma_ttl_new",
+        "cma_budget_new",
+        "cma_mem_auth_1"
+      ],
+      "after": [
+        "cma_ttl_new",
+        "cma_mem_auth_1"
+      ],
+      "tokens_before": 122,
+      "tokens_after": 97
+    },
+    {
+      "query_id": "cma_q_upd_budget",
+      "gold": [
+        "cma_budget_new"
+      ],
+      "before": [
+        "cma_budget_new",
+        "cma_ttl_new",
+        "cma_noise_neo4j",
+        "cma_mem_budget_1",
+        "cma_noise_budget_8k",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0"
+      ],
+      "after": [
+        "cma_budget_new",
+        "cma_mem_budget_1",
+        "cma_noise_budget_8k",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0"
+      ],
+      "tokens_before": 282,
+      "tokens_after": 230
+    },
+    {
+      "query_id": "cma_q_hop_recall_q",
+      "gold": [
+        "cma_fn_compile_context_pack"
+      ],
+      "before": [
+        "cma_mem_budget_1",
+        "cma_mem_budget_0",
+        "cma_mem_budget_3",
+        "cma_ms_s1_budget"
+      ],
+      "after": [
+        "cma_mem_budget_1",
+        "cma_mem_budget_3",
+        "cma_ms_s1_budget"
+      ],
+      "tokens_before": 198,
+      "tokens_after": 149
+    },
+    {
+      "query_id": "cma_q_proc_auth",
+      "gold": [
+        "cma_proc_auth"
+      ],
+      "before": [
+        "cma_mem_auth_1",
+        "cma_ms_s2_auth",
+        "cma_ms_s1_auth"
+      ],
+      "after": [
+        "cma_mem_auth_1",
+        "cma_ms_s2_auth",
+        "cma_ms_s1_auth",
+        "cma_proc_auth"
+      ],
+      "tokens_before": 124,
+      "tokens_after": 157
+    },
+    {
+      "query_id": "cma_q_proc_graph",
+      "gold": [
+        "cma_proc_graph"
+      ],
+      "before": [
+        "cma_mem_graph_1",
+        "cma_ms_s2_graph",
+        "cma_ms_s1_graph"
+      ],
+      "after": [
+        "cma_mem_graph_1",
+        "cma_ms_s2_graph",
+        "cma_proc_graph"
+      ],
+      "tokens_before": 126,
+      "tokens_after": 133
+    },
+    {
+      "query_id": "cma_q_proc_compact",
+      "gold": [
+        "cma_proc_compact"
+      ],
+      "before": [
+        "cma_proc_compact",
+        "cma_proc_serve"
+      ],
+      "after": [
+        "cma_proc_compact"
+      ],
+      "tokens_before": 85,
+      "tokens_after": 56
+    },
+    {
+      "query_id": "cma_q_proc_serve",
+      "gold": [
+        "cma_proc_serve"
+      ],
+      "before": [
+        "cma_mem_mcp_1",
+        "cma_mem_install_1",
+        "cma_noise_budget_8k",
+        "cma_mem_distill_1"
+      ],
+      "after": [
+        "cma_mem_mcp_1",
+        "cma_mem_install_1",
+        "cma_mem_distill_1",
+        "cma_proc_serve"
+      ],
+      "tokens_before": 215,
+      "tokens_after": 213
+    },
+    {
+      "query_id": "cma_q_ext_para_jwt",
+      "gold": [
+        "cma_ms_s2_auth",
+        "cma_mem_auth_3"
+      ],
+      "before": [
+        "cma_ms_s2_auth",
+        "cma_ms_s2_budget",
+        "cma_noise_mem0"
+      ],
+      "after": [
+        "cma_ms_s2_auth",
+        "cma_ms_s2_budget"
+      ],
+      "tokens_before": 117,
+      "tokens_after": 93
+    },
+    {
+      "query_id": "cma_q_ext_para_budget",
+      "gold": [
+        "cma_ms_s2_budget",
+        "cma_budget_new",
+        "cma_mem_budget_0",
+        "cma_ms_s1_budget"
+      ],
+      "before": [
+        "cma_budget_new",
+        "cma_ms_s2_budget",
+        "cma_noise_budget_8k",
+        "cma_mem_budget_1",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0",
+        "cma_ms_s1_budget"
+      ],
+      "after": [
+        "cma_budget_new",
+        "cma_ms_s2_budget",
+        "cma_noise_budget_8k",
+        "cma_mem_budget_1",
+        "cma_mem_auth_2",
+        "cma_mem_budget_0",
+        "cma_ms_s1_budget"
+      ],
+      "tokens_before": 289,
+      "tokens_after": 289
+    },
+    {
+      "query_id": "cma_q_ext_para_graph",
+      "gold": [
+        "cma_ms_s2_graph",
+        "cma_proc_graph"
+      ],
+      "before": [
+        "cma_ms_s2_graph"
+      ],
+      "after": [
+        "cma_ms_s2_graph"
+      ],
+      "tokens_before": 75,
+      "tokens_after": 75
+    },
+    {
+      "query_id": "cma_q_ext_para_remember",
+      "gold": [
+        "cma_ms_s4_hooks",
+        "cma_mem_hooks_3"
+      ],
+      "before": [
+        "cma_mem_hooks_1",
+        "cma_mem_redaction_1",
+        "cma_ms_s4_hooks",
+        "cma_ms_s3_hooks",
+        "cma_mem_hooks_0"
+      ],
+      "after": [
+        "cma_mem_hooks_1",
+        "cma_mem_redaction_1",
+        "cma_ms_s4_hooks",
+        "cma_ms_s3_hooks",
+        "cma_mem_hooks_0"
+      ],
+      "tokens_before": 259,
+      "tokens_after": 259
+    },
+    {
+      "query_id": "cma_q_ext_para_redact",
+      "gold": [
+        "cma_mem_redaction_0",
+        "cma_mem_redaction_1"
+      ],
+      "before": [
+        "cma_ttl_new",
+        "cma_mem_redaction_1",
+        "cma_ms_s4_hooks",
+        "cma_mem_redaction_0",
+        "cma_noise_pinecone"
+      ],
+      "after": [
+        "cma_ttl_new",
+        "cma_mem_redaction_1",
+        "cma_mem_redaction_0"
+      ],
+      "tokens_before": 206,
+      "tokens_after": 152
+    },
+    {
+      "query_id": "cma_q_ext_para_wal",
+      "gold": [
+        "cma_mem_queue_0",
+        "cma_mem_queue_1"
+      ],
+      "before": [
+        "cma_mem_queue_1",
+        "cma_noise_postgres",
+        "cma_mem_queue_0"
+      ],
+      "after": [
+        "cma_mem_queue_1",
+        "cma_noise_postgres",
+        "cma_mem_queue_0"
+      ],
+      "tokens_before": 174,
+      "tokens_after": 174
+    },
+    {
+      "query_id": "cma_q_ms_auth",
+      "gold": [
+        "cma_ms_s2_auth",
+        "cma_ms_s1_auth"
+      ],
+      "before": [
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1"
+      ],
+      "after": [
+        "cma_ms_s2_auth",
+        "cma_mem_auth_1"
+      ],
+      "tokens_before": 103,
+      "tokens_after": 103
+    },
+    {
+      "query_id": "cma_q_ms_graph",
+      "gold": [
+        "cma_ms_s2_graph",
+        "cma_ms_s1_graph"
+      ],
+      "before": [
+        "cma_ms_s1_graph"
+      ],
+      "after": [
+        "cma_ms_s1_graph"
+      ],
+      "tokens_before": 57,
+      "tokens_after": 57
+    },
+    {
+      "query_id": "cma_q_ms_budget",
+      "gold": [
+        "cma_ms_s2_budget",
+        "cma_ms_s1_budget"
+      ],
+      "before": [
+        "cma_ttl_new",
+        "cma_budget_new",
+        "cma_ms_s2_budget",
+        "cma_mem_budget_1",
+        "cma_noise_budget_8k",
+        "cma_ms_s4_hooks",
+        "cma_ms_s1_budget"
+      ],
+      "after": [
+        "cma_ttl_new",
+        "cma_budget_new",
+        "cma_ms_s2_budget",
+        "cma_mem_budget_1",
+        "cma_noise_budget_8k",
+        "cma_ms_s4_hooks",
+        "cma_ms_s1_budget"
+      ],
+      "tokens_before": 256,
+      "tokens_after": 256
+    },
+    {
+      "query_id": "cma_q_ms_hooks",
+      "gold": [
+        "cma_ms_s4_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "before": [
+        "cma_ms_s4_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "after": [
+        "cma_ms_s4_hooks",
+        "cma_ms_s3_hooks"
+      ],
+      "tokens_before": 87,
+      "tokens_after": 87
+    },
+    {
+      "query_id": "cma_q_upd_distill",
+      "gold": [
+        "cma_distill_new"
+      ],
+      "before": [
+        "cma_distill_new",
+        "cma_budget_new",
+        "cma_mem_distill_1",
+        "cma_noise_neo4j",
+        "cma_mem_distill_0",
+        "cma_mem_distill_3"
+      ],
+      "after": [
+        "cma_distill_new",
+        "cma_mem_distill_1",
+        "cma_mem_distill_0",
+        "cma_mem_distill_3"
+      ],
+      "tokens_before": 254,
+      "tokens_after": 204
+    },
+    {
+      "query_id": "cma_q_upd_observe",
+      "gold": [
+        "cma_obs_new"
+      ],
+      "before": [
+        "cma_obs_new",
+        "cma_mem_hooks_1",
+        "cma_ms_s4_hooks",
+        "cma_mem_hooks_0"
+      ],
+      "after": [
+        "cma_obs_new",
+        "cma_mem_hooks_1",
+        "cma_ms_s4_hooks",
+        "cma_mem_hooks_0"
+      ],
+      "tokens_before": 179,
+      "tokens_after": 179
+    }
+  ]
+}

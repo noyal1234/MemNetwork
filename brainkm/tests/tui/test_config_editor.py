@@ -115,15 +115,18 @@ async def test_groq_api_key_written_to_env_not_config(tui_project: Path) -> None
     app = BrainkmConfigureApp(project_dir=tui_project)
     async with app.run_test(size=(120, 60)) as pilot:
         app.switch_screen("config")
-        await pilot.pause(0.6)
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
         screen = app.screen
 
         key_input = screen.query_one("#field-groq-api-key", Input)
         key_input.value = "gsk_test_secret_value"
-        await pilot.pause(0.1)
-
-        screen._save_config()
-        await pilot.pause(0.8)
+        await pilot.pause()
+        assert not screen.query_one("#btn-save", Button).disabled
+        await pilot.click("#btn-save")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
 
         env_path = tui_project / ".env"
         assert env_path.is_file()

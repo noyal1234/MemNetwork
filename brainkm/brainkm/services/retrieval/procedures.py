@@ -10,10 +10,7 @@ from brainkm.services.budget import (
     priority_for,
 )
 from brainkm.services.outbound import filter_outbound_text
-from brainkm.services.search import (
-    count_token_overlap,
-    query_tokens,
-)
+from brainkm.services.retrieval.pack_precision import topic_terms
 
 
 def _select_procedures_for_pack(
@@ -22,37 +19,45 @@ def _select_procedures_for_pack(
     *,
     seed_refs: list[str] | None,
     seed_ids: list[str],
+    ranked_ids: tuple[str, ...] = (),
 ) -> list[BudgetLine]:
-    """Fetch ≤20 procedures, score by overlap, dedup, fill workflow then tool_chain."""
+    """Combine retrieved recipes with popular procedures, then score their visible steps."""
     from brainkm.services.compress import dedup_budget_lines
 
     overlap_blob = " ".join([query, *(seed_refs or [])])
-    tokens = query_tokens(overlap_blob)
     procedure_intent = _is_procedure_intent(query)
-    rows = conn.execute(
-        """
-        SELECT id, kind, subtype, title, content, token_count, path, use_count
-        FROM nodes
-        WHERE valid_until IS NULL AND kind = 'procedure'
-        ORDER BY use_count DESC, updated_at DESC
-        LIMIT 20
-        """
-    ).fetchall()
-
     linked: set[str] = set()
     if seed_ids:
         placeholders = ",".join("?" for _ in seed_ids)
         link_rows = conn.execute(
             f"""
             SELECT DISTINCT e.from_id
-            FROM edges e
-            WHERE e.to_id IN ({placeholders})
+            FROM edges e JOIN nodes n ON n.id=e.from_id
+            WHERE n.kind = 'procedure' AND n.valid_until IS NULL
+              AND e.to_id IN ({placeholders})
               AND e.relationship IN ('spawned', 'distilled_from', 'about_file')
             """,
             tuple(seed_ids),
         ).fetchall()
         linked = {str(r[0]) for r in link_rows}
 
+    # The most-used recipes need not include a new or rarely used match.
+    candidates = tuple(dict.fromkeys((*ranked_ids[:20], *sorted(linked)[:20])))
+    placeholders = ",".join("?" for _ in candidates) or "NULL"
+    rows = conn.execute(
+        f"""
+        SELECT id, kind, subtype, title, content, token_count, path, use_count
+        FROM nodes
+        WHERE valid_until IS NULL AND kind = 'procedure'
+        ORDER BY (id IN ({placeholders})) DESC, use_count DESC, updated_at DESC
+        LIMIT ?
+        """,
+        (*candidates, 20 + len(candidates)),
+    ).fetchall()
+
+    # Intent markers alone must never retrieve an unrelated workflow.
+    topics = topic_terms(overlap_blob) - {"step", "steps", "procedure", "workflow", "usually"}
+    named_matches: set[str] = set()
     scored: list[BudgetLine] = []
     for row in rows:
         cleaned = filter_outbound_text(row["title"] or "", row["content"], require_noise_gate=True)
@@ -60,18 +65,19 @@ def _select_procedures_for_pack(
             continue
         # Score on title + tool steps only — ignore "Related context:" tails
         # (evergreen rules made Write→Shell match Antigravity/redaction queries).
-        title_overlap = count_token_overlap(tokens, cleaned.title or "")
+        title_overlap = len(topics & topic_terms(cleaned.title))
         body_head = (cleaned.content or "").split("Related context:", 1)[0]
-        body_overlap = count_token_overlap(tokens, body_head)
+        body_overlap = len(topics & topic_terms(body_head))
         overlap = max(title_overlap, body_overlap)
         is_linked = row["id"] in linked
-        if overlap < 1 and not is_linked and not procedure_intent:
+        if not is_linked and not overlap:
             continue
-        # Auto-learned tool_chains ("Bash → Write") describe the agent's own
-        # keystrokes, not the project. They earned a procedures slot on nearly
-        # every pack via incidental token overlap; require an explicit
-        # procedure-shaped query before spending the slot on them.
-        if row["subtype"] == "tool_chain" and not procedure_intent:
+        # A named recipe can be stored as a tool_chain. Match distinct title
+        # terms, never the common "Read → Write" sequence or its context tail.
+        named = "→" not in cleaned.title and "->" not in cleaned.title and title_overlap >= 2
+        if named:
+            named_matches.add(row["id"])
+        if row["subtype"] == "tool_chain" and not (procedure_intent or named):
             continue
         use_count = float(row["use_count"] or 0)
         score = float(overlap) * 10.0 + min(use_count, 50.0) * 0.01
@@ -91,6 +97,10 @@ def _select_procedures_for_pack(
                 score=score,
             )
         )
+
+    if named_matches:
+        relevant = named_matches | linked
+        scored = [line for line in scored if line.node_id in relevant]
 
     # Prefer higher score when deduping near-duplicates.
     scored.sort(key=lambda line: (-line.score, line.priority))
@@ -169,6 +179,7 @@ def _is_procedure_intent(query: str) -> bool:
         "toolchain",
         "tool_chain",
         "procedure",
+        "steps to",
         "workflow",
         "usually use",
         "after write",

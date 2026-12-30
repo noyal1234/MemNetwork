@@ -25,6 +25,11 @@ question. For missing history, project conventions, cross-file impact or unfamil
 multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
 unless the question or evidence changes.
 
+Use the injected pack first. If it answers the question, skip another memory call.
+For related files, pass up to five paths or symbols together in one `context_pack`
+using `seed_refs`. Request `summary_first=false` for exact wording. On abstention,
+check the relevant source before retrying with new evidence.
+
 | Question | Tool |
 |----------|------|
 | Why did we choose X? Past decision / pivot | `recall` (uses `decision_trail`) |
@@ -38,17 +43,6 @@ unless the question or evidence changes.
 | Recurring failure or unexplained regression | `recall` with a sanitized symptom if prior fixes may help |
 | "This worked before — what broke it?" | `trace_changes` (regression bisect) |
 | You just solved a non-obvious failure | `remember` (`subtype=error`) — else it stays a raw chunk and won't rank |
-
-## MUST (Antigravity)
-
-1. Blast-radius / call/import flow: you **MUST** call `traverse` — never text search alone.
-2. Decisions / "why X": you **MUST** call `recall` unless the PreInvocation ephemeral pack
-   already answers that **exact** question.
-3. Before opening 3+ files for one task: you **MUST** call `context_pack`, then verify in source.
-4. "What changed in this file and why": you **MUST** call `trace_changes`.
-5. PreInvocation pack is frozen — if insufficient, you **MUST** still call the live tool.
-
-Symbol locate still uses Grep / project search first — do **not** force `recall` before every search.
 
 ## Rules
 

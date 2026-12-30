@@ -255,7 +255,7 @@ def list_session_observations(
             FROM nodes
             WHERE kind = 'memory'
               AND subtype = ?
-              AND source IS NOT 'observe_promote'
+              AND source = 'auto_observe' AND user_pinned = 0
               AND valid_until IS NULL
               AND session_id = ?
             ORDER BY created_at ASC
@@ -272,7 +272,7 @@ def promote_session_observations(
     config: BrainConfig,
     project_dir: object | None = None,
 ) -> PromoteResult:
-    """Promote observations into decision/error neurons; archive raw rows."""
+    """Promote raw observations into observation/error neurons; archive raw rows."""
     from pathlib import Path
 
     rows = list_session_observations(conn, session_id)

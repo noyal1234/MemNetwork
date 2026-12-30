@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from brainkm.models.brain_config import BrainConfig, GraphConfig, RecallConfig, SemanticConfig
 from brainkm.services.recall_dedup import SessionChunkHit, deduped_session_chunks
+from brainkm.services.retrieval import dialogue
 from brainkm.services.search import RankedNode, recall_with_bfs
 
 
@@ -41,17 +42,43 @@ def recall_live(
         recall = recall or config.recall
         semantic = semantic or config.semantic_config()
     recall_cfg = recall or RecallConfig()
-    traversal = recall_with_bfs(
-        conn,
-        query,
-        graph=graph,
-        recall=recall_cfg,
-        semantic=semantic,
-        fts_limit=fts_limit,
-        project_dir=project_dir,
-        extra_seed_ids=extra_seed_ids,
+    opening = (
+        recall_cfg.hybrid_history
+        and not extra_seed_ids
+        and not (semantic and semantic.enabled)
+        and dialogue.prefer_opening(conn, query)
     )
-    nodes = traversal.nodes[:limit]
+    while True:
+        traversal = recall_with_bfs(
+            conn,
+            query,
+            graph=graph,
+            opening=opening,
+            recall=recall_cfg,
+            semantic=semantic,
+            fts_limit=fts_limit,
+            project_dir=project_dir,
+            extra_seed_ids=extra_seed_ids,
+        )
+        if not opening or traversal.nodes:
+            break
+        opening = False
+    ranked = traversal.nodes
+    if ranked and all(n.subtype == "context" for n in ranked):
+        terms = dialogue.subject(query)
+        end = dialogue.OPENING_CHARS if opening else None
+        ranked = sorted(
+            (
+                replace(
+                    n,
+                    score=n.score * (1 + len(terms & dialogue.user_terms((n.content or "")[:end]))),
+                )
+                for n in ranked
+            ),
+            key=lambda n: n.score,
+            reverse=True,
+        )
+    nodes = ranked[:limit]
     # Skip supplemental transcript chunks when abstained or the pack is empty.
     if traversal.abstained or not nodes:
         supplemental: tuple[SessionChunkHit, ...] = ()

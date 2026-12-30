@@ -137,6 +137,7 @@ class ConfigEditorScreen(Screen):
         yield Footer()
 
     def on_resize(self, event: events.Resize) -> None:
+        self.set_class(event.size.width < 70, "narrow-toolbar")
         self.set_class(event.size.width < 105, "compact-config")
         if self.focused and self.query_one("#config-container") in self.focused.ancestors:
             self.call_after_refresh(self.focused.scroll_visible, animate=False)

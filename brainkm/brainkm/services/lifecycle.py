@@ -106,6 +106,7 @@ def archive_expired_observations(
         SELECT id FROM nodes
         WHERE kind = 'memory'
           AND subtype = ?
+          AND source = 'auto_observe' AND user_pinned = 0
           AND valid_until IS NULL
           AND created_at < ?
         ORDER BY created_at ASC

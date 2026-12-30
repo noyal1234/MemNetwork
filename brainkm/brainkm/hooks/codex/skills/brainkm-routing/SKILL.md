@@ -19,6 +19,11 @@ question. For missing history, project conventions, cross-file impact or unfamil
 multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
 unless the question or evidence changes.
 
+Use the injected pack first. If it answers the question, skip another memory call.
+For related files, pass up to five paths or symbols together in one `context_pack`
+using `seed_refs`. Request `summary_first=false` for exact wording. On abstention,
+check the relevant source before retrying with new evidence.
+
 | Question | Tool |
 |----------|------|
 | Why did we choose X? Past decision / pivot | `recall` (uses `decision_trail`) |

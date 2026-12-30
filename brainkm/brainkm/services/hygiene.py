@@ -75,7 +75,7 @@ def purge_noisy_neurons(
     sql = """
         SELECT id, title, content
         FROM nodes
-        WHERE valid_until IS NULL AND kind = 'memory'
+        WHERE valid_until IS NULL AND kind = 'memory' AND user_pinned = 0
         ORDER BY created_at ASC
     """
     if limit is not None:
@@ -142,11 +142,7 @@ def purge_noisy_neurons(
             if node_id not in archived_ids:
                 archived_ids.append(node_id)
                 kept = max(0, kept - 1)
-        learning = (
-            config.learning
-            if isinstance(config, BrainConfig)
-            else BrainConfig().learning
-        )
+        learning = config.learning if isinstance(config, BrainConfig) else BrainConfig().learning
         decay_co_activation_edges(
             conn,
             idle_days=learning.co_activation_idle_days,
@@ -174,9 +170,7 @@ def purge_noisy_neurons(
             kept = max(0, kept - 1)
     from brainkm.models.brain_config import BrainConfig
 
-    learning = (
-        config.learning if isinstance(config, BrainConfig) else BrainConfig().learning
-    )
+    learning = config.learning if isinstance(config, BrainConfig) else BrainConfig().learning
     ignored_procs = archive_ignored_procedures(
         conn,
         max_ignore_rate=learning.promote_max_ignore_rate,

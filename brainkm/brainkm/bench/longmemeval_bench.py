@@ -63,14 +63,14 @@ def resolve_longmemeval_path(explicit: Path | None = None) -> Path | None:
     return None
 
 
-def _flatten_session(turns: list[dict]) -> str:
+def _flatten_session(turns: list[dict], *, full_sessions: bool = False) -> str:
     parts: list[str] = []
     for turn in turns:
         role = turn.get("role", "unknown")
         content = turn.get("content") or ""
         parts.append(f"[{role}] {content}")
     text = "\n\n".join(parts)
-    if len(text) > _MAX_SESSION_CHARS:
+    if not full_sessions and len(text) > _MAX_SESSION_CHARS:
         return text[:_MAX_SESSION_CHARS]
     return text
 
@@ -142,7 +142,7 @@ def fuse_session_fts_primary(
     )
 
 
-def load_longmemeval_questions(path: Path) -> list[dict]:
+def load_longmemeval_questions(path: Path, *, full_sessions: bool = False) -> list[dict]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
         msg = f"LongMemEval dataset must be a JSON list: {path}"
@@ -154,7 +154,7 @@ def load_longmemeval_questions(path: Path) -> list[dict]:
         if len(session_ids) != len(sessions):
             continue
         haystack = [
-            {"id": sid, "content": _flatten_session(turns)}
+            {"id": sid, "content": _flatten_session(turns, full_sessions=full_sessions)}
             for sid, turns in zip(session_ids, sessions, strict=True)
         ]
         questions.append(
@@ -333,6 +333,7 @@ def run_longmemeval_suite(
     adapters: bool = False,
     write_ndjson: Path | None = None,
     chunked: bool = False,
+    full_sessions: bool = False,
 ) -> BenchSuiteResult:
     """Retrieval-only LongMemEval-S footnote (skip cleanly when dataset absent)."""
     del _db_path
@@ -351,7 +352,7 @@ def run_longmemeval_suite(
             ],
         )
 
-    questions = load_longmemeval_questions(path)
+    questions = load_longmemeval_questions(path, full_sessions=full_sessions)
     per_type = 10 if stratify is None else max(1, stratify)
     # stratify=0 means full set
     if stratify == 0:
@@ -369,6 +370,7 @@ def run_longmemeval_suite(
     p_at_5: list[float] = []
     mrrs: list[float] = []
     budget_recalls: list[float] = []
+    matched_sessions = total_sessions = 0
     pack_noises: list[float] = []
     pack_tokens: list[int] = []
     cases: list[BenchCaseResult] = []
@@ -408,6 +410,10 @@ def run_longmemeval_suite(
                     project_dir=project,
                 )
                 included_sessions = aggregate_ranked_to_sessions(list(pack.truncation.included_ids))
+                # Recall-any can mask lost supporting sessions on multi-part questions.
+                matched = len(gold.intersection(included_sessions))
+                matched_sessions += matched
+                total_sessions += len(gold)
                 r_budget = recall_at_budget(included_sessions, gold)
                 noise = pack_noise_rate(included_sessions, gold)
                 used = int(pack.truncation.tokens_used)
@@ -421,7 +427,8 @@ def run_longmemeval_suite(
                         passed=r5 >= 1.0,
                         detail=(
                             f"r@5={r5:.0f} r@10={r10:.0f} p@5={p5:.3f} mrr={mrr:.3f} "
-                            f"r@budget={r_budget:.0f} pack={used} noise={noise:.2f}"
+                            f"r@budget={r_budget:.0f} pack={used} noise={noise:.2f} "
+                            f"support={matched}/{len(gold)}"
                         ),
                     )
                 )
@@ -476,6 +483,8 @@ def run_longmemeval_suite(
         mode = "semantic-chunked" if semantic else "fts-chunked"
     else:
         mode = "hybrid-dual-grain" if semantic else "fts-blob"
+    if full_sessions:
+        mode += "-full"
 
     cases.insert(
         0,
@@ -531,6 +540,15 @@ def run_longmemeval_suite(
             name="aggregate/pack_noise",
             passed=True,
             detail=f"{mean_noise:.3f}",
+        ),
+    )
+    cases.insert(
+        7,
+        BenchCaseResult(
+            name="aggregate/pack_session_recall",
+            passed=True,
+            detail=f"{matched_sessions / max(total_sessions, 1):.3f} "
+            f"({matched_sessions}/{total_sessions})",
         ),
     )
     for qtype, vals in sorted(by_type.items()):
@@ -592,13 +610,17 @@ def format_longmemeval_summary(result: BenchSuiteResult) -> str:
     r_budget = next((c.detail for c in result.cases if c.name == "aggregate/recall_at_budget"), "?")
     pack_tok = next((c.detail for c in result.cases if c.name == "aggregate/mean_pack_tokens"), "?")
     noise = next((c.detail for c in result.cases if c.name == "aggregate/pack_noise"), "?")
+    support = next(
+        (c.detail for c in result.cases if c.name == "aggregate/pack_session_recall"), "?"
+    )
     adapter_lines = [
         f"  {c.name}: {c.detail}" for c in result.cases if c.name.startswith("adapter/")
     ]
     extra = ("\n" + "\n".join(adapter_lines)) if adapter_lines else ""
     return (
         f"LongMemEval-S retrieval footnote: R@5={r5} R@10={r10} P@5={p5} MRR={mrr}\n"
-        f"  recall@budget={r_budget} mean_pack={pack_tok} pack_noise={noise}\n"
+        f"  recall@budget={r_budget} mean_pack={pack_tok} pack_noise={noise} "
+        f"session_recall={support}\n"
         "  Protocol: recall_any@K + recall@budget (≤1500 pack) on session haystacks "
         "(default fts-blob / hybrid-dual-grain; --chunked for legacy). "
         "Not official LongMemEval QA accuracy."

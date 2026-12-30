@@ -64,11 +64,9 @@ TOOL_DEFINITIONS: list[tuple[str, str, type, type]] = [
         "recall",
         (
             "Live project memory search (decisions, rules, errors) with optional "
-            "decision_trail supersede history for why/history questions. Also the "
-            "first call when something is BROKEN: query with the raw error text, "
-            "traceback, or symptom ('X not firing', 'went silent') before hand-"
-            "debugging — past failures and their fixes are stored as error neurons, "
-            "and symptom phrasing routes to DEBUG intent which boosts them. Abstains "
+            "decision_trail supersede history for why/history questions. For recurring "
+            "failures, search once with a sanitized symptom or error to find past fixes. "
+            "Skip if source or recent context already answers the question. Abstains "
             "on low confidence. Not for call graphs (traverse) or multi-file packs "
             "(context_pack). Optional session_id attributes usage to per-session "
             "brain_stats."
@@ -80,12 +78,13 @@ TOOL_DEFINITIONS: list[tuple[str, str, type, type]] = [
         "context_pack",
         (
             "Compile a bounded task pack (decisions + code neighborhood + "
-            "query-relevant procedures). Prefer before reading 3+ source files — "
+            "query-relevant procedures). For unresolved multi-file work, "
             "include a symbol or path (or seed_refs). Confidence reflects retrieval "
             "match strength, not pack density. Results are in pack_text by default; "
             "neurons/graph_nodes stay empty unless include_structured=true "
             "(shares the same token budget with pack_text). Auto-queues graph refresh "
-            "when stale. The 3-file rule covers debugging too, not only editing. "
+            "when stale. Combine related paths in seed_refs. For exact wording set "
+            "summary_first=false up front. Skip a separate recall if the pack answers. "
             "For pure call/import/blast-radius questions use traverse. "
             "Optional session_id attributes usage to per-session brain_stats."
         ),
@@ -113,8 +112,8 @@ TOOL_DEFINITIONS: list[tuple[str, str, type, type]] = [
             "Brain health / ops summary: neuron/graph counts, last graph import, "
             "staleness, review queue, abstention calibration, hygiene hint. "
             "Not a retrieval-correctness score — do not treat as proof packs/recalls "
-            "were on-topic. Use before trusting traverse/context_pack when results "
-            "look empty. Optional session_id scopes the summary to per-session usage."
+            "were on-topic. Diagnose persistent graph issues after inspecting "
+            "the returned hint. Optional session_id scopes the summary to per-session usage."
         ),
         BrainStatsRequest,
         BrainStatsResponse,

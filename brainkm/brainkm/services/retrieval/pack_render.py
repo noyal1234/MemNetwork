@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from brainkm.models.schemas import NeuronResult
@@ -12,6 +13,7 @@ from brainkm.services.budget import (
     render_pack_section,
 )
 from brainkm.services.memory import token_count
+from brainkm.services.retrieval.pack_precision import topic_terms
 
 MAX_QUERY_CHARS = 240
 MAX_PACK_QUERY_TOKENS = 40
@@ -186,6 +188,20 @@ def _summarize_memory_content(
             clause = body[start : end if end > 0 else len(body)].strip()
             if clause:
                 return f"{first_line} — {clause}"
+    # Keep the opening context and one complete, more specific sentence.
+    # Avoid extracting isolated clauses from policy and decision text.
+    if query and subtype in {"fact", "context", "error"} and body != first_line:
+        terms = topic_terms(query)
+        best = max(1, len(terms & topic_terms(first_line)))
+        evidence = ""
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", body):
+            if len(sentence) > 160 or sentence in first_line:
+                continue
+            overlap = len(terms & topic_terms(sentence))
+            if overlap > best:
+                best, evidence = overlap, sentence
+        if evidence:
+            return f"{first_line} — {evidence}"
     return first_line
 
 

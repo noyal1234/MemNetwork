@@ -10,6 +10,11 @@ question. For missing history, project conventions, cross-file impact or unfamil
 multi-file work, choose one relevant tool. Verify in source and avoid repeating a lookup
 unless the question or evidence changes.
 
+Use the injected pack first. If it answers the question, skip another memory call.
+For related files, pass up to five paths or symbols together in one `context_pack`
+using `seed_refs`. Request `summary_first=false` for exact wording. On abstention,
+check the relevant source before retrying with new evidence.
+
 - Prefer MCP **`traverse`** for call/import/flow and blast-radius questions ("what calls X?",
   "what breaks if I change Y?") — pass a symbol or path; then confirm with targeted reads.
 - Prefer MCP **`trace_changes`** for "what changed in this file recently and why?" — live
@@ -42,10 +47,9 @@ Graphify (`traverse` for flow, `context_pack` for task packs) to explain structu
 reading source because a pack abstained or looked incomplete — prefer fewer injected tokens over
 trusting noise.
 
-If `traverse` / `context_pack` results look empty or wrong, check **`brain_stats`** first —
-a stale or missing code graph is the usual cause; reads auto-queue a refresh, or run
-`brainkm graph sync`. Empty `traverse` responses include a `hint`, `resolved_id`, and
-`impact_summary` when the graph matched but had no neighbors.
+Inspect the returned `hint`, `resolved_id` and `impact_summary` before requesting
+another tool. Use `brain_stats` only to diagnose persistent graph problems.
+Reads auto-queue stale graph refreshes.
 
 ### Diagnose mode (something is broken)
 
@@ -58,7 +62,7 @@ tools answer different questions, and the trigger is the **symptom**, not a deci
 | "X is silent / not firing / stopped working" | **`recall`** (symptom phrasing routes to DEBUG intent) | DEBUG boosts `error` neurons; "why" phrasing alone boosts decisions and buries them |
 | "This worked before — what broke it?" | **`trace_changes`** (path) | Regression bisect against the live commit timeline |
 | "What could reach this failing symbol?" | **`traverse`** (`direction=in`) | Callers/producers of the bad state, not just blast radius |
-| Debugging that spans 3+ files | **`context_pack`** | The 3-file rule applies to diagnosis, not only to editing |
+| Debugging that spans 3+ files | **`context_pack`** | Use one pack if the relevant code is unfamiliar |
 | You just solved a non-obvious failure | **`remember`** (`subtype=error`) | Otherwise the fix survives only as a raw transcript chunk and will not rank for the next person |
 
 ## What lives in the brain

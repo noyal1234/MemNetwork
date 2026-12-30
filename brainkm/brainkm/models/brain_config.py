@@ -155,6 +155,9 @@ class LearningConfig(BaseModel):
 
 
 class RecallConfig(BaseModel):
+    hybrid_history: bool = Field(
+        default=True, description="Use opening turns and full text in transcript-only archives."
+    )
     abstain_on_low_confidence: bool = True
     abstain_mode: Literal["percentile", "absolute"] = "percentile"
     abstain_percentile: float = Field(default=0.10, ge=0.0, le=1.0)

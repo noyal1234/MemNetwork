@@ -1,5 +1,7 @@
 # Benchmarks
 
+[Pack precision and six live coding runs](benchmarks/pack-precision.md) compares the revised working tree with 0.9.3 at `cffc81c`.
+
 See the [routing replay and scoring corrections](benchmarks/routing-replay.md) for the before/after comparison. On an empty project, `compare`, `token --live` and live `task` now intentionally fail. Use `task --fixture-only` for a seeded control.
 
 Product-grade evaluation for brainkm retrieval quality, task success, and latency.
@@ -22,6 +24,56 @@ Head-to-head notes: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md).
 bash brainkm/scripts/run_cma.sh
 # or: brainkm bench run cma --write-scorecard docs/benchmarks/YYYY-MM-DD-cma.md
 ```
+
+### Phase 5 retrieval targets
+
+[Phase 5.6 results and tradeoffs](benchmarks/phase56-results.md) compare the
+Phase 5 implementation with the revised ranking and pack filters. Keep the original
+[Phase 5 results](benchmarks/phase5-results.md) for the earlier baseline.
+
+The last pre-5.1 run used the working tree based on `f5bee0b` with local retrieval
+edits. Keep the CMA v3 corpus, labels, default token budget and scoring fixed for
+the end-of-phase comparison. The goals below are acceptance targets. They do not
+replace the existing regression floors.
+
+| CMA v3 metric | Before Phase 5.1 | Goal |
+|---|---:|---:|
+| First result matches a labeled answer | 24/42 (57.1%) | ≥36/42 (85%) |
+| Mean fraction of pack IDs outside the answer set | 63.4% | ≤25% |
+| Packs containing at least one labeled answer | 37/42 (88.1%) | ≥40/42 (95%) |
+
+At the end of Phase 5, run `brainkm bench run cma` and `brainkm bench run eval
+--fixture-only --profile smoke` on each revision. Compare per-question gains and
+losses, particularly multi-topic questions. Check all three targets together.
+Empty packs can reduce measured noise while losing answers. CMA disables
+abstention for ranking questions and uses default retrieval settings for packs.
+Neither metric directly measures live agent calls.
+
+### First result and automatic capture
+
+`brainkm bench run cma` reports precision@1 across labeled ranking questions.
+A missing answer or forbidden first result counts as a miss. The v3 floor is 57%.
+On the same working-tree fixtures, the ranking change moved first hits from
+18/42 to 24/42. All 42 had a labeled hit within five in both runs. These fixtures
+informed tuning. A first hit measures ranking, and cannot establish how often
+a live agent issues another tool call. Use paired end-task runs for that comparison.
+
+[First-pack regression cases](../brainkm/tests/test_first_result.py) exercise five
+questions against 65 memories through the MCP handlers. Four answers occur after the
+opening line, and one is already visible there. A scripted policy that calls
+`context_pack` and then `recall` only for missing answer text used nine calls with
+the previous renderer and five with query-aware excerpts. Both answered all five.
+This deliberately tests summary omissions, with no agent or source reads involved.
+
+`brainkm bench run capture` replays 53 synthetic JSONL sessions through the rules
+capture pipeline in a disposable project. It also runs under `bench run eval`.
+The scorer compares active non-episode memories against 47 expected (subtype, body)
+pairs at ingestion. Ten cross-session corrections also check that only the new
+value remains active at the end of replay. Extra copies count as false positives.
+A wrong subtype counts as both an extra and a miss. Empty negative sessions must
+still ingest chunks. Each session must match exactly, and the suite reports pooled
+precision, recall and F1. The check covers English rules capture only. It does not
+evaluate host hook delivery, model-based distillation, or accuracy on user transcripts.
 
 ### Runtime footprint (CPU / RAM)
 
@@ -239,6 +291,22 @@ results on the unchanged fixture. Accuracy on unseen projects remains unmeasured
 - LoCoMo / BEAM are deferred (wrong shape / scale).
 
 ### Optional LongMemEval-S retrieval footnote
+
+[Phase 5.10 hybrid history](benchmarks/phase510-results.md) covers 491/500
+questions at 19.29% mean noise and 143.45 mean pack tokens with `--full-sessions`.
+The opening-only control still covers 481/500.
+
+[Phase 5.9 paired replay](benchmarks/phase59-results.md) covers 481/500 questions
+with 19.68% mean noise and 141.78 tokens per pack. Add `--full-sessions` to
+evaluate complete conversations separately from the standard prefix protocol.
+
+[Phase 5.8 full replay](benchmarks/phase58-results.md) covers 475/500 questions
+at 22.99% mean pack noise and 147.72 tokens per pack. The paired report includes
+category regressions and the three-project abstention checks.
+
+[Phase 5.7 full replay](benchmarks/phase57-results.md) reports 24.43% mean pack
+noise and 445/500 questions covered. The added session recall metric counts all
+labeled sessions retained, including secondary matches on multi-session questions.
 
 For an apples-to-apples *retrieval* footnote against agentmemory’s protocol:
 

@@ -198,8 +198,8 @@ class ContextPackRequest(BaseModel):
     summary_first: bool | None = Field(
         default=None,
         description=(
-            "When true, pack_text uses titles + one-line gists; expand via recall "
-            "truncation_followup. Defaults to BrainConfig.compression.summary_first."
+            "Use summaries with matching excerpts. Set false for original wording "
+            "within the same budget. Defaults to BrainConfig.compression.summary_first."
         ),
     )
     include_sources: bool | None = Field(

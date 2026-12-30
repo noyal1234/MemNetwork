@@ -20,6 +20,8 @@ SYSTEM_PROMPT = (
     "Guidelines:\n"
     "- One atomic fact per item — do not combine multiple ideas into one item.\n"
     "- Do not produce summaries; each body must be independently verifiable.\n"
+    "- Skip unconfirmed assumptions, proposals and temporary debugging instructions.\n"
+    "- Preserve negation and scope. For explicit changes, name the old and new choices.\n"
     "- Keep body under 400 characters.\n"
     "- title is a short noun phrase (max ~8 words), never a full sentence, and never starts"
     " with I'll / Let me / Confirming / Sure.\n"

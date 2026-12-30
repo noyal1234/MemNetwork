@@ -681,7 +681,7 @@ def bench_run_cmd(
     suite: str = typer.Argument(
         ...,
         help=(
-            "Suite: eval|retrieval|task|abstention|token|dmr|longmem|budget|"
+            "Suite: eval|retrieval|capture|task|abstention|token|dmr|longmem|budget|"
             "compaction|latency|compare|scorecard|cma|longmemeval|staleness|scale|cost"
         ),
     ),
@@ -741,6 +741,11 @@ def bench_run_cmd(
         "--write-ndjson",
         help="LongMemEval-S with --adapters: write per-query arm scores as NDJSON",
     ),
+    full_sessions: bool = typer.Option(
+        False,
+        "--full-sessions",
+        help="LongMemEval-S: index complete histories instead of 4,000-character prefixes",
+    ),
     chunked: bool = typer.Option(
         False,
         "--chunked",
@@ -768,6 +773,7 @@ def bench_run_cmd(
             adapters=adapters,
             write_ndjson=write_ndjson,
             chunked=chunked,
+            full_sessions=full_sessions,
         )
     else:
         result = run_bench_suite(

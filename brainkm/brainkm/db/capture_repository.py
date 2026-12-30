@@ -78,3 +78,74 @@ def mark_session_ingested(
         """,
         (session_id, fingerprint, distill_mode, neuron_count, ingested_at),
     )
+
+
+def matching_captures(conn: sqlite3.Connection, bodies: list[str]) -> list[sqlite3.Row]:
+    """Batch exact-body matches, including archived rows outside the recent window."""
+    if not bodies:
+        return []
+    marks = ",".join("?" for _ in bodies)
+    return conn.execute(
+        f"""SELECT id, title, content, subtype, valid_until FROM nodes
+            WHERE kind='memory' AND source GLOB 'capture:*' AND content IN ({marks})
+            ORDER BY valid_until IS NULL DESC, created_at DESC""",
+        bodies,
+    ).fetchall()
+
+
+def unseen_sources(conn: sqlite3.Connection, node_id: str, chunk_ids: list[str]) -> list[str]:
+    known = {
+        row[0]
+        for row in conn.execute("SELECT chunk_id FROM chunk_sources WHERE neuron_id=?", (node_id,))
+    }
+    return [cid for cid in chunk_ids if cid not in known]
+
+
+def is_user_statement(conn: sqlite3.Connection, chunk_id: str, session: str, body: str) -> bool:
+    return (
+        conn.execute(
+            """SELECT 1 FROM session_chunks WHERE id=? AND session_id=?
+           AND role='user' AND trim(content)=?""",
+            (chunk_id, session, body),
+        ).fetchone()
+        is not None
+    )
+
+
+def scoped_choices(conn: sqlite3.Connection, scope: str) -> list[sqlite3.Row]:
+    """Use FTS only for candidates. Require verbatim user provenance for retirement."""
+    return conn.execute(
+        """SELECT n.id, n.content, n.source, n.user_pinned, n.confidence,
+                  EXISTS (SELECT 1 FROM chunk_sources s JOIN session_chunks c ON c.id=s.chunk_id
+                          WHERE s.neuron_id=n.id AND c.session_id=n.session_id
+                          AND c.role='user' AND trim(c.content)=n.content) AS user_confirmed
+           FROM nodes_fts JOIN nodes n ON n.rowid=nodes_fts.rowid
+           WHERE nodes_fts MATCH ? AND n.kind='memory' AND n.subtype IN ('decision','fact')
+             AND n.valid_until IS NULL""",
+        ('content:"' + scope.replace('"', '""') + '"',),
+    ).fetchall()
+
+
+def affected_digests(conn: sqlite3.Connection, node_id: str) -> list[str]:
+    return [
+        r[0]
+        for r in conn.execute(
+            """SELECT n.id FROM edges e JOIN nodes n ON n.id=e.from_id
+           WHERE e.to_id=? AND e.relationship='distilled_from'
+             AND n.source GLOB 'capture_episode:*' AND n.subtype='episode'
+             AND n.user_pinned=0 AND n.confidence<1 AND n.valid_until IS NULL""",
+            (node_id,),
+        )
+    ]
+
+
+def active_session_captures(conn: sqlite3.Connection, session_id: str) -> set[str]:
+    """Count transcript memories across checkpoints, excluding episodes and observations."""
+    return {
+        r[0]
+        for r in conn.execute(
+            """SELECT id FROM nodes WHERE session_id=? AND valid_until IS NULL
+           AND kind='memory' AND source GLOB 'capture:*'""",
+            (session_id,),
+        )
+    }

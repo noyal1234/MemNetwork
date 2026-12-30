@@ -22,6 +22,7 @@ from brainkm.services.channel_health import graph_available
 from brainkm.services.confidence import Confidence, confidence_for_top_result
 from brainkm.services.memory import token_count
 from brainkm.services.outbound import filter_outbound_text
+from brainkm.services.retrieval import dialogue
 from brainkm.services.retrieval.pack_graph import (
     _MAX_SEEDS,
     _collect_graph_neighborhood,
@@ -31,7 +32,7 @@ from brainkm.services.retrieval.pack_graph import (
     indexed_symbol_match,
 )
 from brainkm.services.retrieval.pack_graph import resolve_pack_code_ref as resolve_pack_code_ref
-from brainkm.services.retrieval.pack_precision import focus_memories
+from brainkm.services.retrieval.pack_precision import focus_memories, focus_transcripts
 from brainkm.services.retrieval.pack_render import MAX_PACK_QUERY_TOKENS as MAX_PACK_QUERY_TOKENS
 from brainkm.services.retrieval.pack_render import MAX_QUERY_CHARS as MAX_QUERY_CHARS
 from brainkm.services.retrieval.pack_render import (
@@ -108,6 +109,7 @@ def compile_context_pack(
     extra_seed_ids: list[str] | None = None,
     include_sources: bool | None = None,
     session_id: str | None = None,
+    track_injection: bool = True,
 ) -> ContextPackResponse:
     """Compile a bounded task pack from live brain.db."""
     from brainkm.models.schemas import ProvenanceSource
@@ -145,61 +147,99 @@ def compile_context_pack(
     merged_extra = list(dict.fromkeys([*(extra_seed_ids or []), *resolved_seed_ids]))
     about_boost_ids = _memories_about_seeds(conn, resolved_seed_ids)
 
-    neuron_lines: list[BudgetLine] = []
-    recall = recall_with_bfs(
-        conn,
-        query,
-        graph=config.graph,
-        recall=config.recall,
-        semantic=config.semantic_config(),
-        project_dir=project_dir,
-        extra_seed_ids=merged_extra or None,
+    opening = (
+        config.recall.hybrid_history
+        and use_summary
+        and not merged_extra
+        and not debug_intent
+        and not config.semantic_enabled()
+        and dialogue.prefer_opening(conn, query)
     )
-    evidence = QueryEvidence.parse(query)
-    code_seed_refs = [node.node_id for node in recall.nodes if node.kind == "code"]
-    for ranked in recall.nodes:
-        if ranked.kind != "memory":
-            continue
-        cleaned = filter_outbound_text(ranked.title or "", ranked.content, require_noise_gate=True)
-        if cleaned is None:
-            continue
-        content = cleaned.content or None
-        if use_summary and content:
-            content = _summarize_memory_content(
-                content,
-                ranked.subtype,
-                decision_egress_lossy=config.compression.decision_egress_lossy,
-                decision_egress_min_pct=config.compression.decision_egress_min_pct,
-                conn=conn,
-                neuron_id=ranked.node_id,
-                query=query,
-                cache_ttl_seconds=config.compression.cache_ttl_seconds,
-            )
-        score = float(ranked.score)
-        if ranked.node_id in about_boost_ids:
-            score *= _SEED_ABOUT_BOOST
-        neuron_lines.append(
-            BudgetLine(
-                node_id=ranked.node_id,
-                kind=ranked.kind,
-                subtype=ranked.subtype,
-                title=cleaned.title,
-                content=content,
-                tokens=line_tokens(cleaned.title, content),
-                priority=min(
-                    pack_priority_for(ranked.kind, ranked.subtype, debug=debug_intent),
-                    4,
-                ),
-                score=score,
-            )
+    while True:
+        neuron_lines: list[BudgetLine] = []
+
+        recall = recall_with_bfs(
+            conn,
+            query,
+            graph=config.graph,
+            opening=opening,
+            recall=config.recall,
+            semantic=config.semantic_config(),
+            project_dir=project_dir,
+            extra_seed_ids=merged_extra or None,
         )
+        evidence = QueryEvidence.parse(query)
+        transcripts: dict[str, str] = {}
+        code_seed_refs = [node.node_id for node in recall.nodes if node.kind == "code"]
+        for ranked in recall.nodes:
+            if ranked.kind != "memory":
+                continue
+            raw = ranked.content
+            if ranked.subtype == "context" and raw and use_summary:
+                raw = dialogue.normalize_turns(raw)
+            cleaned = filter_outbound_text(ranked.title or "", raw, require_noise_gate=True)
+            if cleaned is None:
+                continue
+            content = cleaned.content or None
+            if opening and content:
+                content = content[: dialogue.OPENING_CHARS]
+            if ranked.subtype == "context" and content:
+                transcripts[ranked.node_id] = content
+            if use_summary and content:
+                content = _summarize_memory_content(
+                    content,
+                    ranked.subtype,
+                    decision_egress_lossy=config.compression.decision_egress_lossy,
+                    decision_egress_min_pct=config.compression.decision_egress_min_pct,
+                    conn=conn,
+                    neuron_id=ranked.node_id,
+                    query=query,
+                    cache_ttl_seconds=config.compression.cache_ttl_seconds,
+                )
+            score = float(ranked.score)
+            if ranked.node_id in about_boost_ids:
+                score *= _SEED_ABOUT_BOOST
+            neuron_lines.append(
+                BudgetLine(
+                    node_id=ranked.node_id,
+                    kind=ranked.kind,
+                    subtype=ranked.subtype,
+                    title=cleaned.title,
+                    content=content,
+                    tokens=line_tokens(cleaned.title, content),
+                    priority=min(
+                        pack_priority_for(ranked.kind, ranked.subtype, debug=debug_intent),
+                        4,
+                    ),
+                    score=score,
+                )
+            )
 
-    # Soft-boost before subtype caps (score-sorted top-N within capped subtypes).
-    neuron_lines = _apply_memory_subtype_caps(neuron_lines, debug=debug_intent)
+        # Soft-boost before subtype caps (score-sorted top-N within capped subtypes).
+        neuron_lines = _apply_memory_subtype_caps(neuron_lines, debug=debug_intent)
 
-    neuron_lines = focus_memories(
-        neuron_lines, query, protected=about_boost_ids.union(merged_extra)
-    )
+        protected = about_boost_ids.union(merged_extra)
+        explicit = protected.copy()
+        protected.update(dialogue.direct_accounts(transcripts, query))
+        if not debug_intent:
+            protected.update(dialogue.specific_accounts(transcripts, query))
+        neuron_lines = focus_memories(neuron_lines, query, protected=protected)
+        if len(transcripts) > 1:
+            neuron_lines = focus_transcripts(neuron_lines, query, transcripts, protected=protected)
+        if transcripts and not debug_intent:
+            neuron_lines = dialogue.select(neuron_lines, transcripts, query, protected)
+            neuron_lines = dialogue.refine(neuron_lines, transcripts, query, explicit)
+        if use_summary and transcripts:
+            for i, line in enumerate(neuron_lines):
+                if line.node_id in transcripts:
+                    passage = dialogue.excerpt(transcripts[line.node_id], query)
+                    if passage:
+                        neuron_lines[i] = replace(
+                            line, content=passage, tokens=line_tokens(line.title, passage)
+                        )
+        if neuron_lines or not opening:
+            break
+        opening = False
     # Keep the strongest answer first through subtype sorting, MMR and
     # truncation. Resolve ties with the original subtype ordering.
     if neuron_lines:
@@ -275,16 +315,28 @@ def compile_context_pack(
                 "retry with a file path or symbol (or use recall/traverse)."
             )
 
-    if (
-        evidence.code_types and any(line.subtype in evidence.code_types for line in graph_lines)
-    ) or (evidence.steps and proc_lines):
-        # Once the requested answer is present, omit unresolved requests for it.
+    # Suppress a reported symptom only when the pack contains an answer.
+    # Keep facts, explicit seeds and debugging evidence even for named recipes.
+    symbols = {line.title.casefold() for line in graph_lines if line.subtype in evidence.code_types}
+    answered = (
+        symbols
+        or (evidence.steps and proc_lines)
+        or any(line.subtype in {"decision", "rule"} for line in neuron_lines)
+    )
+    if answered and not debug_intent:
         neuron_lines = [
             line
             for line in neuron_lines
             if line.node_id in about_boost_ids
             or line.node_id in merged_extra
-            or not evidence.unresolved(line.subtype, line.content or "")
+            or (
+                not evidence.unresolved(line.subtype, line.content or "")
+                and (
+                    not symbols
+                    or line.subtype not in {"fact", "context"}
+                    or any(name in f"{line.title} {line.content}".casefold() for name in symbols)
+                )
+            )
         ]
 
     channels = {
@@ -356,7 +408,7 @@ def compile_context_pack(
         prefer_procedures=_is_procedure_intent(query),
     )
     final_ids = {line.node_id for line in neuron_kept + graph_kept + proc_kept}
-    if session_id:
+    if session_id and track_injection:
         try:
             record_injected(
                 conn,
@@ -540,13 +592,21 @@ def compile_pre_tool_pack(
     # Path-like PreTool seeds: keep path as seed_ref + stem tokens in the query so
     # unresolved docs/config paths still FTS toward related code (install/codex).
     if "/" in seed or _PATH_RE.search(seed):
-        seed_refs = [seed.strip()]
+        # A shell seed may contain both a path and a symbol. Resolve each
+        # separately and include the basename used by file-specific memories.
+        parts = seed.split()
+        if len(parts) > 1 and _PATH_RE.fullmatch(parts[0]):
+            seed_refs = parts
+            name = Path(parts[0])
+            query = f"{seed} {name.name} {name.stem}"
+        else:
+            seed_refs = [seed.strip()]
         # Tokenize the project-relative path only. Absolute paths otherwise
         # contribute the machine's directory names ("users noyal desktop …")
         # to the FTS query, diluting it with tokens no neuron can match.
         stems = path_stem_tokens(_project_relative_seed(seed, project_dir))
         if stems:
-            query = f"{seed} {' '.join(stems)}"
+            query = f"{query} {' '.join(stems)}"
     session_id = None
     for key in ("session_id", "sessionId", "conversation_id", "conversationId"):
         value = payload.get(key)
@@ -561,10 +621,11 @@ def compile_pre_tool_pack(
         seed_refs=seed_refs,
         slots=slots,
         session_id=session_id,
+        track_injection=False,  # Hook records hits only after delivery deduplication.
     )
     # Inject nothing rather than weak FTS overlap. An unprompted pack that turns
     # out to be boilerplate costs real tokens and teaches the agent to skim past
     # every later pack, including the good ones; an empty injection costs zero.
-    if pack.abstained:
+    if pack.abstained or not pack.truncation.included_ids:
         return None
     return pack

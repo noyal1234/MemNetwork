@@ -52,6 +52,10 @@ def search_session_chunks(
         FROM session_fts
         JOIN session_chunks sc ON sc.rowid = session_fts.rowid
         WHERE session_fts MATCH ?
+          AND NOT EXISTS (
+              SELECT 1 FROM chunk_sources cs JOIN nodes n ON n.id=cs.neuron_id
+              WHERE cs.chunk_id=sc.id AND n.valid_until IS NOT NULL
+          )
         ORDER BY score
         LIMIT ?
         """,

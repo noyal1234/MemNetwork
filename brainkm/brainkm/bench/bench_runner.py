@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from brainkm.bench.capture_bench import run_capture_suite
 from brainkm.bench.compare_bench import format_compare_summary, run_compare_suite
 from brainkm.bench.results import BenchCaseResult, BenchSuiteResult
 from brainkm.bench.retrieval_bench import run_retrieval_suite
@@ -97,6 +98,7 @@ def run_latency_suite_entry(db_path: Path) -> BenchSuiteResult:
 
 
 SUITE_RUNNERS = {
+    "capture": run_capture_suite,
     "abstention": run_abstention_suite,
     "token": run_token_suite,
     "dmr": run_dmr_suite,
@@ -172,6 +174,7 @@ def run_eval_suite(
     cases: list[BenchCaseResult] = []
     blocks: list[BenchSuiteResult] = [
         run_retrieval_suite(db_path),
+        run_capture_suite(db_path),
         run_task_suite(db_path, fixture_only=fixture_only, judge=judge),
         run_latency_suite(db_path, profile=profile),
     ]
@@ -298,7 +301,7 @@ def format_suite_result(result: BenchSuiteResult) -> str:
         lines.append("Retrieval: regression corpus; metrics are means over ranking queries.")
     if result.suite == "eval":
         lines.append(
-            "Eval aggregates retrieval + task + latency + canaries. "
+            "Eval aggregates retrieval + capture + task + latency + canaries. "
             "Headline quality = retrieval/task, not canary 100% rates."
         )
     return "\n".join(lines)

@@ -9,8 +9,12 @@ from pathlib import Path
 from brainkm.adapters.distill import distill_rounds_with_timeout, get_distill_adapter
 from brainkm.adapters.redaction import RedactionBlockedError
 from brainkm.adapters.transcript_v1 import parse_transcript_text
+from brainkm.db.capture_repository import (
+    active_session_captures,
+    known_chunks,
+    persist_message_chunks,
+)
 from brainkm.db.capture_repository import is_session_ingested as is_session_ingested
-from brainkm.db.capture_repository import known_chunks, persist_message_chunks
 from brainkm.db.capture_repository import mark_session_ingested as _mark_session_ingested
 from brainkm.db.connection import connect
 from brainkm.db.migrate import migrate
@@ -20,6 +24,7 @@ from brainkm.models.brain_config import BrainConfig
 from brainkm.models.distill import CaptureResult, DistilledNeuron, ParsedTranscript, StoredChunk
 from brainkm.models.neuron import NeuronRecord
 from brainkm.services.audit import utc_now_iso
+from brainkm.services.capture_lifecycle import apply_replacement, replacement_target, reuse_captures
 from brainkm.services.chunks import (
     prepare_distill_rounds,
     prepare_message_chunks,
@@ -27,7 +32,11 @@ from brainkm.services.chunks import (
 )
 from brainkm.services.config_loader import load_brain_config
 from brainkm.services.memory_writer import write_indexed_memory
-from brainkm.services.quality import existing_neuron_fingerprints, filter_distilled
+from brainkm.services.quality import (
+    existing_neuron_fingerprints,
+    filter_distilled,
+    passes_quality_gate,
+)
 from brainkm.services.review import enqueue_for_review
 
 logger = get_logger("services.capture")
@@ -99,18 +108,35 @@ def _store_memories(
     distill_mode: str,
     allowed_subtypes: set[str] | None,
     review_project_dir: Path | None,
-) -> list[NeuronRecord]:
+) -> tuple[int, list[NeuronRecord]]:
+    """Return the active count and the subset safe to include in the episode."""
+    eligible = [
+        item
+        for item in distilled
+        if (allowed_subtypes is None or item.subtype in allowed_subtypes)
+        and passes_quality_gate(item)
+    ]
     distilled = filter_distilled(
-        distilled,
+        reuse_captures(conn, eligible),
         max_count=cfg.capture.max_auto_neurons_per_session,
         seen_fingerprints=existing_neuron_fingerprints(conn, session_id=session_id),
     )
 
     records: list[NeuronRecord] = []
+    pending = 0
+    active_ids = active_session_captures(conn, session_id) if distilled else set()
     for item in distilled:
-        if allowed_subtypes is not None and item.subtype not in allowed_subtypes:
-            continue
-        if not item.is_atomic():
+        old = replacement_target(
+            conn,
+            item,
+            session_id,
+            distill_mode,
+            cfg.learning.auto_capture_confidence,
+            review_project_dir,
+        )
+        # The provider cap applies per call. Count earlier checkpoints under
+        # the same writer lock, allowing an in-session correction at capacity.
+        if len(active_ids) >= cfg.capture.max_auto_neurons_per_session and old not in active_ids:
             continue
         try:
             record, _ = write_indexed_memory(
@@ -131,10 +157,17 @@ def _store_memories(
             logger.warning("Skipped distilled neuron blocked by redaction: %s", exc)
             continue
 
+        active_ids.add(record.id)
+        if old:
+            active_ids.discard(old)
+            apply_replacement(conn, old, record)
+            records = [prior for prior in records if prior.id != old]
         if item.confidence < cfg.learning.auto_capture_confidence:
             enqueue_for_review(conn, record.id, project_dir=review_project_dir)
-        records.append(record)
-    return records
+            pending += 1
+        else:
+            records.append(record)
+    return pending + len(records), records
 
 
 def _store_episode(
@@ -254,7 +287,7 @@ def capture_transcript_file(
         if skip_duplicate and is_session_ingested(conn, fingerprint):
             return duplicate_result()
         persist_message_chunks(conn, [c for c in stored_chunks if c.id not in known_ids])
-        records = _store_memories(
+        neuron_count, records = _store_memories(
             conn,
             cfg,
             parsed.session_id,
@@ -263,7 +296,6 @@ def capture_transcript_file(
             allowed_subtypes,
             review_project_dir,
         )
-        neuron_count = len(records)
         if records:
             _store_episode(conn, parsed.session_id, records, distill_mode)
         mark_session_ingested(
@@ -273,7 +305,7 @@ def capture_transcript_file(
             distill_mode=distill_mode,
             neuron_count=neuron_count,
         )
-        if records:
+        if neuron_count:
             _maintain_session(conn, cfg, parsed.session_id, review_project_dir)
         conn.commit()
 

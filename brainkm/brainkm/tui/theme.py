@@ -98,10 +98,7 @@ def markup_color(token: str, text: str, *, bold: bool = False) -> str:
 def theme_css_variables() -> dict[str, str]:
     """Supply brainkm tokens to the stylesheet before Textual parses it."""
     prefix = "ansi_" if use_ansi16_palette() else ""
-    return {
-        f"bk-{key.replace('_', '-')}": prefix + color
-        for key, color in active_tokens().items()
-    }
+    return {f"bk-{key.replace('_', '-')}": prefix + color for key, color in active_tokens().items()}
 
 
 def escape_markup(text: str) -> str:

@@ -630,7 +630,7 @@ async def test_wizard_groq_selection_uses_explicit_consent(
         assert saved["capture"]["cloud_distill_acknowledged"] is consent
 
 
-@pytest.mark.parametrize("size,shared", [((80, 24), True), ((120, 40), False)])
+@pytest.mark.parametrize("size,shared", [((60, 20), True), ((80, 24), True), ((120, 40), False)])
 async def test_four_stage_onboarding(tmp_path: Path, size, shared: bool) -> None:
     from textual.widgets import Button
 

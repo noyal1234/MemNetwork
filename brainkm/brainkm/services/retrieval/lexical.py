@@ -51,6 +51,11 @@ _PROTECTION = frozenset({"secret", "secrets", "redact", "redaction", "masking", 
 _FILLER = frozenset("a an the how do we is are for of to out keep from prevent in on our".split())
 
 
+def canonical_topic(word: str) -> str:
+    """Keep the routing concept consistent between FTS and pack selection."""
+    return "dispatch" if word in _ROUTING_VERBS else word
+
+
 def _concept_terms(tokens: list[str]) -> tuple[frozenset[str], set[str]] | None:
     words = set(tokens)
     if words.intersection({"handler", "handlers"}) and words.isdisjoint(_ROUTING_VERBS):
@@ -101,8 +106,11 @@ def filter_fts_hits_by_overlap(
     query: str,
     *,
     min_overlap: int = 2,
+    opening: bool = False,
 ) -> list[tuple[str, float]]:
     """Drop weak OR-FTS hits that share fewer than ``min_overlap`` query tokens."""
+    from brainkm.services.retrieval.dialogue import OPENING_CHARS
+
     raw_tokens = query_tokens(query)[:20]
     tokens = list(dict.fromkeys(raw_tokens))
     if len(tokens) < min_overlap:
@@ -126,6 +134,8 @@ def filter_fts_hits_by_overlap(
             ids,
         )
         for node_id, title, content in rows:
+            if opening and content:
+                content = content[:OPENING_CHARS]
             text = f"{title or ''} {content or ''}"
             if concept is not None:
                 group, topics = concept
@@ -159,9 +169,10 @@ def fts_search_nodes(
     query: str,
     *,
     limit: int = 20,
+    opening: bool = False,
     exclude_kinds: frozenset[str] | None = None,
 ) -> list[tuple[str, float]]:
-    """Return (node_id, bm25_score) pairs from nodes_fts.
+    """Return (node_id, bm25_score) pairs from the selected FTS index.
 
     SQLite FTS5 ``bm25()`` is more-negative-better; callers gate on magnitude.
     """
@@ -174,34 +185,34 @@ def fts_search_nodes(
         )
     else:
         match_query = sanitize_fts_query(query)
+    index = "openings_fts" if opening else "nodes_fts"
     excluded = exclude_kinds or frozenset()
-    if excluded:
-        placeholders = ",".join("?" for _ in excluded)
+    placeholders = ",".join("?" for _ in excluded)
+    kind_filter = f"AND n.kind NOT IN ({placeholders})" if excluded else ""
+    # Score in the inverted index before reading full rows. If archived or
+    # excluded records fill the window, retry without restricting candidates.
+    rows = conn.execute(
+        f"""
+        SELECT n.id, hit.score
+        FROM (
+            SELECT rowid AS rid, bm25({index}) AS score
+            FROM {index} WHERE {index} MATCH ?
+            ORDER BY score LIMIT ?
+        ) AS hit
+        LEFT JOIN nodes n ON n.rowid = hit.rid AND n.valid_until IS NULL {kind_filter}
+        ORDER BY hit.score, hit.rid
+        """,
+        (match_query, limit, *sorted(excluded)),
+    ).fetchall()
+    if any(row[0] is None for row in rows):
         rows = conn.execute(
             f"""
-            SELECT n.id, bm25(nodes_fts) AS score
-            FROM nodes_fts
-            JOIN nodes n ON n.rowid = nodes_fts.rowid
-            WHERE nodes_fts MATCH ?
-              AND (n.valid_until IS NULL)
-              AND n.kind NOT IN ({placeholders})
-            ORDER BY score
-            LIMIT ?
+            SELECT n.id, bm25({index}) AS score
+            FROM {index} JOIN nodes n ON n.rowid = {index}.rowid
+            WHERE {index} MATCH ? AND n.valid_until IS NULL {kind_filter}
+            ORDER BY score LIMIT ?
             """,
             (match_query, *sorted(excluded), limit),
         ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT n.id, bm25(nodes_fts) AS score
-            FROM nodes_fts
-            JOIN nodes n ON n.rowid = nodes_fts.rowid
-            WHERE nodes_fts MATCH ?
-              AND (n.valid_until IS NULL)
-            ORDER BY score
-            LIMIT ?
-            """,
-            (match_query, limit),
-        ).fetchall()
     hits = [(row[0], float(row[1])) for row in rows]
-    return filter_fts_hits_by_overlap(conn, hits, query)
+    return filter_fts_hits_by_overlap(conn, hits, query, opening=opening)
